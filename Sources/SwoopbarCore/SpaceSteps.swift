@@ -18,22 +18,26 @@ public enum SpaceSteps {
 /// and counting from one of those could go past the last Space, which hangs the Dock for a while.
 public struct BurstGate {
     /// A burst that never arrives is given up after this.
-    public static let timeout: TimeInterval = 1
+    public static func timeout(steps: Int) -> TimeInterval { 1 + perSwipe * Double(max(0, abs(steps) - 1)) }
+    /// While macOS shows the desktop ("Show Desktop"), the Dock takes a quarter of a second for every swipe. Giving up
+    /// earlier would start something new while it still moves.
+    static let perSwipe: TimeInterval = 0.25
     /// Automatic rearranging may change the order just after an arrival.
     public static let settle: TimeInterval = 0.15
 
     public enum Check: Equatable { case waiting, arrived, failed }
     private var target: Int?
     private var startedAt: TimeInterval = 0
+    private var limit: TimeInterval = 1
     private var freeAt: TimeInterval = 0
     public init() {}
 
     public func mayStart(at time: TimeInterval) -> Bool { target == nil && time >= freeAt }
-    public mutating func start(target: Int, at time: TimeInterval) { self.target = target; startedAt = time }
+    public mutating func start(target: Int, steps: Int = 1, at time: TimeInterval) { self.target = target; startedAt = time; limit = Self.timeout(steps: steps) }
     public mutating func check(current: Int?, at time: TimeInterval) -> Check {
         guard let target else { return .failed }
         if current == target { self.target = nil; freeAt = time + Self.settle; return .arrived }
-        guard time - startedAt >= Self.timeout else { return .waiting }
+        guard time - startedAt >= limit else { return .waiting }
         self.target = nil; freeAt = time + Self.settle
         return .failed
     }

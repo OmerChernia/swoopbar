@@ -411,6 +411,21 @@ private final class MemoryStore: KeyValueStore {
         #expect(late == .waiting && over == .failed)
         #expect(g.mayStart(at: 1.2))
     }
+    /// Quarter-second swipes, as while macOS shows the desktop: the burst must not be given up before the last one.
+    @Test(arguments: [1, 2, 5, 8, -8]) func slowSwipesAreWaitedFor(steps: Int) {
+        var g = BurstGate()
+        g.start(target: 9, steps: steps, at: 0)
+        let end = 0.252 * Double(abs(steps)) + 0.13
+        for t in stride(from: 0, to: end, by: 0.05) {
+            let c = g.check(current: 1, at: t)
+            #expect(c == .waiting && !g.mayStart(at: t))
+        }
+        let there = g.check(current: 9, at: end)
+        #expect(there == .arrived)
+        g.start(target: 9, steps: steps, at: 10)
+        let never = g.check(current: 1, at: 10 + BurstGate.timeout(steps: steps))
+        #expect(never == .failed)
+    }
     @Test func lateArrival() {
         let w = LateWatch(target: 7, startedAt: 10)
         #expect(w.check(current: 5, at: 11) == nil)

@@ -86,7 +86,7 @@ final class InstantSpaces {
         while posted < abs(steps), ws_post_dock_swipe(sign) { posted += 1 }
         log.write("instant: \(steps) steps from \(current) to \(target), posted \(posted), order \(s.order), swipes took \(Int((now - began) * 1000)) ms\(moved)\(changed)")
         guard posted > 0 else { done(false, 0); return }
-        gate.start(target: target, at: now)
+        gate.start(target: target, steps: steps, at: now)
         running = done
     }
 
