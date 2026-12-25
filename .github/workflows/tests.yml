@@ -1,6 +1,8 @@
 name: Tests
-# Started by hand only: in a private repository, macOS minutes count against the account.
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
