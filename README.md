@@ -4,6 +4,10 @@
 
 Switch between full-screen Mac apps with one hand. Hold, slide, let go.
 
+![Five swipes to find an app, then one move with Swoopbar. Then flicks, the trackpad and the overview](docs/demo.gif)
+
+*An animated demo with made-up apps, not a screen recording.*
+
 Hold the thumb button of an MX Master mouse, or slide three fingers sideways on the trackpad. A bar of your full-screen apps
 appears. Slide to the one you want and let go to land there.
 
@@ -28,7 +32,7 @@ With pictures turned on:
 
 ![The bar with window pictures](docs/strip-pictures.png)
 
-The images here are drawn by `swift run RenderSamples`, with made-up windows.
+The still images are drawn by `swift run RenderSamples`, with made-up windows.
 
 ## What you need
 
