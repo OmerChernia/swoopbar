@@ -95,19 +95,19 @@ The still images are drawn by `swift run RenderSamples`, with made-up windows.
 
 - macOS 26 or later.
 - For the mouse: an MX Master or M720 Triathlon connected over Bluetooth, and Logi Options+ running. A USB receiver does not work.
-  The M720 needs 0.2.2 or later and is not confirmed on a real one yet.
+  The M720 needs 0.2.2 or later.
 - For the trackpad: nothing else.
 
 ### What was tried
 
-This is a young project, used on two Macs so far. On the second one, installing and the trackpad worked; the rest of the table is
+This is a young project, used on two Macs so far. On the second one, installing, the trackpad and the M720 worked; the rest of the table is
 about the first.
 
 | | Tried | Not tried |
 | --- | --- | --- |
-| macOS | 27.2 | 26, and 27 before 27.2 |
-| Mac | A MacBook Pro with M1 | Other Macs. Intel has not even been built |
-| Mouse | MX Master 3S over Bluetooth | Every other mouse, and the M720 with version 0.2.2 |
+| macOS | 27.2 and 26.6.2 | Other versions |
+| Mac | A MacBook Pro with M1, and a Mac with M1 Pro | Other Macs. Intel has not even been built |
+| Mouse | MX Master 3S and M720 Triathlon over Bluetooth | Every other mouse |
 | Trackpad | The built-in one | Magic Trackpad |
 | Displays | The built-in one with one external, each with its own Spaces | Three or more, one shared set of Spaces, unplugging while in use |
 
