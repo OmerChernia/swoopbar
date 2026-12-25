@@ -331,11 +331,11 @@ private func hex(_ s: String) -> [UInt8] {
     }
     @Test func startTile() {
         let t = ["desktop", "a", "b"].map { Tile(id: $0) }
-        #expect(StartTile.index(tiles: t, currentKind: .fullScreen, currentApp: "b", frontmost: "a") == 2)
-        #expect(StartTile.index(tiles: t, currentKind: .fullScreen, currentApp: "z", frontmost: "a") == 1)
-        #expect(StartTile.index(tiles: t, currentKind: .desktop, currentApp: nil, frontmost: "a") == 0)
-        #expect(StartTile.index(tiles: t, currentKind: nil, currentApp: nil, frontmost: "a") == 1)
-        #expect(StartTile.index(tiles: [], currentKind: nil, currentApp: nil, frontmost: nil) == 0)
+        #expect(StartTile.index(tiles: t, currentKind: .fullScreen, currentTile: "b", frontmost: "a") == 2)
+        #expect(StartTile.index(tiles: t, currentKind: .fullScreen, currentTile: "z", frontmost: "a") == 1)
+        #expect(StartTile.index(tiles: t, currentKind: .desktop, currentTile: nil, frontmost: "a") == 0)
+        #expect(StartTile.index(tiles: t, currentKind: nil, currentTile: nil, frontmost: "a") == 1)
+        #expect(StartTile.index(tiles: [], currentKind: nil, currentTile: nil, frontmost: nil) == 0)
         let two = [DisplaySpaces(display: "1", current: 29, spaces: []), DisplaySpaces(display: "2", current: 686, spaces: []), DisplaySpaces(display: "3", current: nil, spaces: [])]
         #expect(DisplaySpaces.shown(two) == [29, 686])
     }

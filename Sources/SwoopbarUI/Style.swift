@@ -12,6 +12,37 @@ public struct TileModel: Identifiable, Equatable {
     public init(id: String, name: String, icon: NSImage, tint: RGB, picture: NSImage? = nil) {
         self.id = id; self.name = name; self.icon = icon; self.tint = tint; self.picture = picture
     }
+
+    /// One of two apps that share a full-screen Space.
+    public struct Part: Identifiable, Equatable {
+        public let id: String
+        public let name: String
+        public let icon: NSImage
+        public var tint: RGB
+        public var picture: NSImage?
+        public init(id: String, name: String, icon: NSImage, tint: RGB, picture: NSImage? = nil) {
+            self.id = id; self.name = name; self.icon = icon; self.tint = tint; self.picture = picture
+        }
+    }
+    /// Left to right; empty for an ordinary tile.
+    public var parts: [Part] = []
+    /// On the desktop tile: apps with a window there, and how many more.
+    public var smallIcons: [NSImage] = []
+    public var more = 0
+    public init(pair id: String, _ parts: [Part]) {
+        self.init(id: id, name: parts.map(\.name).joined(separator: " and "), icon: parts[0].icon, tint: parts[0].tint)
+        self.parts = parts
+    }
+    public init(id: String, name: String, icon: NSImage, tint: RGB, picture: NSImage? = nil, smallIcons: [NSImage], more: Int) {
+        self.init(id: id, name: name, icon: icon, tint: tint, picture: picture)
+        self.smallIcons = smallIcons; self.more = more
+    }
+    var hasPicture: Bool { picture != nil || parts.contains { $0.picture != nil } }
+    /// `app` names the half of a pair.
+    public mutating func setPicture(_ p: NSImage?, of app: String?) {
+        guard let app else { picture = p; return }
+        if let i = parts.firstIndex(where: { $0.id == app }) { parts[i].picture = p }
+    }
 }
 
 public extension Color {
@@ -61,7 +92,8 @@ struct MouseArea: NSViewRepresentable {
     var onPress: (Bool) -> Void = { _ in }
     var onClick: () -> Void = {}
     var onRightClick: (() -> Void)?
-    var onWheelClick: (() -> Void)?
+    /// Gets the place from the left edge, 0 to 1.
+    var onWheelClick: ((CGFloat) -> Void)?
     /// The drag so far, and whether it has ended.
     var onDrag: ((Drag, Bool) -> Void)?
     /// Otherwise only a sideways move starts a drag.
@@ -119,7 +151,8 @@ struct MouseArea: NSViewRepresentable {
         override func otherMouseUp(with event: NSEvent) {
             guard event.buttonNumber == 2, wheelDown else { super.otherMouseUp(with: event); return }
             wheelDown = false
-            if bounds.contains(convert(event.locationInWindow, from: nil)) { area.onWheelClick?() }
+            let p = convert(event.locationInWindow, from: nil)
+            if bounds.contains(p) { area.onWheelClick?(p.x / max(1, bounds.width)) }
         }
         override func rightMouseDown(with event: NSEvent) {
             if let right = area.onRightClick { right() } else { super.rightMouseDown(with: event) }
@@ -155,27 +188,19 @@ struct TileView: View {
     /// The current tile does not grow, so that its mark stays where it is.
     private var grows: Bool { highlighted && !isCurrent }
     /// Smaller over a picture, so that the window can be recognised around it.
-    private var iconSize: CGFloat { tile.picture == nil ? 0.56 : 0.4 }
+    private var iconSize: CGFloat { tile.picture != nil ? 0.4 : hasSmallIcons ? 0.44 : 0.56 }
+    private var hasSmallIcons: Bool { !tile.smallIcons.isEmpty && width > 60 }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: width * 0.15, style: .continuous)
-        VStack(spacing: width * 0.07) {
-            Image(nsImage: tile.icon).resizable().interpolation(.high).scaledToFit()
-                .frame(width: width * iconSize, height: width * iconSize)
-                .shadow(color: .black.opacity(0.3), radius: 4, y: 2)
-            if width > 60 {
-                Text(tile.name).font(.system(size: max(10, width * 0.092), weight: .medium))
-                    .foregroundStyle(.white).shadow(color: .black.opacity(0.6), radius: 2)
-                    .lineLimit(1).truncationMode(.tail).padding(.horizontal, 6)
-            }
-        }
+        Group { if tile.parts.isEmpty { single } else { pair } }
         .frame(width: width, height: width)
         .background(shape.fill(LinearGradient(colors: [.clear, .black.opacity(0.38)], startPoint: .center, endPoint: .bottom)))   // behind the name
-        .background(shape.fill(Color(tile.tint).opacity(tile.picture == nil ? tintOpacity : tintOpacity * 0.45)))
-        .background { if let p = tile.picture { picture(p).clipShape(shape) } }
+        .background { colour(shape) }
+        .background { if tile.hasPicture { pictures.clipShape(shape) } }
         .background(shape.fill(.white.opacity(0.05)))
         .overlay(shape.strokeBorder(.white.opacity(0.18), lineWidth: 1))
-        .overlay { if tile.picture != nil { shape.strokeBorder(Color(tile.tint).opacity(tintOpacity), lineWidth: max(1.5, width * 0.014)) } }
+        .overlay { if tile.hasPicture { shape.strokeBorder(tints(tintOpacity), lineWidth: max(1.5, width * 0.014)) } }
         .overlay { if isCurrent { currentMark(shape) } }
         .overlay {
             if highlighted {
@@ -192,6 +217,55 @@ struct TileView: View {
         .accessibilityValue(isCurrent ? "Current app" : "")
         .accessibilityAddTraits(highlighted ? [.isButton, .isSelected] : .isButton)
     }
+    private var single: some View {
+        VStack(spacing: width * (hasSmallIcons ? 0.045 : 0.07)) {
+            icon(tile.icon, iconSize)
+            if hasSmallIcons { smallIcons }
+            if width > 60 { label(tile.name, 0.092).padding(.horizontal, 6) }
+        }
+    }
+    /// Both icons and both names, each on its side like the windows.
+    private var pair: some View {
+        HStack(spacing: 0) {
+            ForEach(tile.parts) { p in
+                VStack(spacing: width * 0.06) {
+                    icon(p.icon, tile.hasPicture ? 0.3 : 0.36)
+                    if width > 100 { label(p.name, 0.078).minimumScaleFactor(0.8).padding(.horizontal, 4) }
+                }
+                .frame(width: width / CGFloat(tile.parts.count))
+            }
+        }
+        .overlay { Rectangle().fill(.white.opacity(0.22)).frame(width: 1).padding(.vertical, width * 0.12) }
+    }
+    private func icon(_ i: NSImage, _ size: CGFloat) -> some View {
+        Image(nsImage: i).resizable().interpolation(.high).scaledToFit().frame(width: width * size, height: width * size)
+            .shadow(color: .black.opacity(0.3), radius: 4, y: 2)
+    }
+    private func label(_ text: String, _ size: CGFloat) -> some View {
+        Text(text).font(.system(size: max(10, width * size), weight: .medium)).foregroundStyle(.white).shadow(color: .black.opacity(0.6), radius: 2)
+            .lineLimit(1).truncationMode(.tail)
+    }
+    /// Which apps wait on the desktop.
+    private var smallIcons: some View {
+        HStack(spacing: width * 0.02) {
+            ForEach(Array(tile.smallIcons.enumerated()), id: \.offset) { icon($0.element, 0.15) }
+            if tile.more > 0 {
+                Text("+\(tile.more)").font(.system(size: max(8, width * 0.075), weight: .semibold)).foregroundStyle(.white).padding(.leading, 1)
+            }
+        }
+        .frame(height: width * 0.15)
+    }
+    private func tints(_ opacity: Double) -> LinearGradient {
+        let c = tile.parts.isEmpty ? [tile.tint] : tile.parts.map(\.tint), n = Double(c.count)
+        // Two halves with a clear edge.
+        return LinearGradient(stops: c.enumerated().flatMap { i, t in [Double(i) / n, Double(i + 1) / n].map { .init(color: Color(t).opacity(opacity), location: $0) } },
+                              startPoint: .leading, endPoint: .trailing)
+    }
+    private func colour(_ shape: RoundedRectangle) -> some View { shape.fill(tints(tile.hasPicture ? tintOpacity * 0.45 : tintOpacity)) }
+    @ViewBuilder private var pictures: some View {
+        if tile.parts.isEmpty { if let p = tile.picture { picture(p, width) } }
+        else { HStack(spacing: 0) { ForEach(tile.parts) { p in ZStack { if let i = p.picture { picture(i, width / CGFloat(tile.parts.count)) } }.frame(width: width / CGFloat(tile.parts.count), height: width) } } }
+    }
     /// A thin white outline and a dot under the name, like the Dock's. The dark line inside keeps it visible on light pictures.
     private func currentMark(_ shape: RoundedRectangle) -> some View {
         let line = max(1.5, width * 0.012)
@@ -204,9 +278,9 @@ struct TileView: View {
         }
     }
     /// Dimmed, so that the icon and the name stand out on any window.
-    private func picture(_ p: NSImage) -> some View {
+    private func picture(_ p: NSImage, _ w: CGFloat) -> some View {
         Image(nsImage: p).resizable().interpolation(.high).aspectRatio(contentMode: .fill)
-            .frame(width: width, height: width, alignment: .center)
+            .frame(width: w, height: width, alignment: .center).clipped()
             .overlay(Color.black.opacity(0.38))
     }
 }

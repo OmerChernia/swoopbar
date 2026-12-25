@@ -48,6 +48,7 @@ final class AppJumper {
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     private var recency = SpaceRecency()
+    private var splitFocus = SplitFocus()
     private(set) lazy var instant = InstantSpaces(spaces: spaces, log: log)
     private var generation = 0           // changes with every jump
     private var pressed = false          // a press since the last jump: no fallback may move the screen now
@@ -66,10 +67,19 @@ final class AppJumper {
         let screen = NSScreen.underCursor, s = spaces.snapshot(screen: screen)
         for id in s.shown where id != s.current?.id { recency.note(id) }
         if let current = s.current { recency.note(current.id) }
+        noteFocus(s)
         anchor.refresh(onDesktop: s.current?.kind == .desktop, screen, s.display)
     }
 
-    /// `onDesktop` picks the app's regular windows rather than its full-screen one.
+    /// Call when another app gets the keyboard.
+    func noteFocus(_ s: SpaceReader.Snapshot? = nil) {
+        let s = s ?? spaces.snapshot(display: nil)
+        splitFocus.note(Self.frontApp, shown: s.shown, all: s.placesAnywhere)
+    }
+    /// The desktop that the desktop tile leads to.
+    func desktop(of s: SpaceReader.Snapshot) -> Int? { recency.latest(of: s.order.filter(s.desktopIDs.contains)) }
+
+    /// `id` is a tile, or an app. `onDesktop` picks the app's regular windows rather than its full-screen one.
     /// `raise` replaces the plain activation, to end on one chosen window.
     /// `landed` is called once: when an instant jump is over, or at once when macOS slides.
     func jump(to id: String, on display: String?, onDesktop: Bool = false, raise: (() -> Void)? = nil, landed: @escaping () -> Void = {}) {
@@ -81,12 +91,12 @@ final class AppJumper {
         let s = state
         if wantsInstant(), InstantSpaces.isAllowed, let space = targetSpace(id, onDesktop: onDesktop, s) {
             let g = generation
-            let window = chosenWindow(id, in: space, s)
+            let (app, window) = landing(id, in: space, s)
             instant.go(to: space, on: display) { [weak self] arrived, ms in
                 defer { landed() }
                 guard let self, self.generation == g else { return }
                 self.log.write("jump \(id) method=instant arrived=\(arrived) ms=\(ms) front=\(Self.frontApp)")
-                if arrived { self.heading = nil; if let raise { raise() } else { self.focus(id, window: window) } }
+                if arrived { self.heading = nil; if let raise { raise() } else { self.focus(app, window: window) } }
                 else if self.pressed { self.heading = nil; self.log.write("jump \(id): pressed again, no slide") }
                 else if let raise { self.heading = nil; raise() }
                 else { self.log.write("jump \(id): asking macOS to slide"); self.slide(to: id, onDesktop: onDesktop) }
@@ -129,23 +139,34 @@ final class AppJumper {
 
     /// The Space of this display to show for an app, or nil if it has none here. Dock swipes move only the display under the pointer.
     private func targetSpace(_ id: String, onDesktop: Bool, _ s: SpaceReader.Snapshot) -> Int? {
-        let desktop = recency.latest(of: s.order.filter(s.desktopIDs.contains))
+        let desktop = desktop(of: s)
         if id == AppID.desktop { return desktop }
-        let full = onDesktop ? [] : s.fullScreenWindows(of: id).map(\.space).filter(s.order.contains)
+        let full = onDesktop ? [] : s.places(ofTile: id).map(\.space)
         if let space = recency.latest(of: full) { return space }
         if let w = spaces.desktopWindows(s).first(where: { $0.bundleID == id && $0.isVisible }) {
             guard let space = spaces.space(ofWindow: w.id) else { return desktop }
             return s.order.contains(space) ? space : nil        // on another display: activating it is enough
         }
+        if !onDesktop, let pair = recency.latest(of: s.places.filter { $0.has(id) }.map(\.space)) { return pair }
         return id == AppID.finder && NSRunningApplication.runningApplications(withBundleIdentifier: id).first != nil ? desktop : nil
     }
 
-    /// An app that is also on another display could answer with its window there, and move that display. So this window is named; nil if there is no doubt.
+    /// Who gets the keyboard there. In a pair it is the app that had it last, always by its window: the app may have others elsewhere.
+    private func landing(_ id: String, in space: Int, _ s: SpaceReader.Snapshot) -> (app: String, window: (id: Int, pid: pid_t)?) {
+        if let p = s.places.first(where: { $0.space == space }), p.apps.count > 1, let a = p.has(id) ? p.apps.first(where: { $0.id == id }) : splitFocus.app(in: p) {
+            return (a.id, a.window.map { ($0.id, $0.pid) })
+        }
+        return (id, chosenWindow(id, in: space, s))
+    }
+
+    /// An app that is also on another display could answer with its window there, and move that display.
+    /// One that is also in a pair could answer with that window. So this window is named; nil if there is no doubt.
     private func chosenWindow(_ id: String, in space: Int, _ s: SpaceReader.Snapshot) -> (id: Int, pid: pid_t)? {
-        guard id != AppID.desktop, !s.others.isEmpty else { return nil }
+        let inPair = s.places.contains { $0.apps.count > 1 && $0.has(id) }
+        guard id != AppID.desktop, inPair || !s.others.isEmpty else { return nil }
         let full = s.fullScreenWindowsAnywhere(of: id)
         let onDesktops = s.others.flatMap { spaces.desktopWindows(spaces.snapshot(display: $0.display)) }.contains { $0.bundleID == id && $0.isVisible }
-        guard onDesktops || full.contains(where: { !s.order.contains($0.space) }) else { return nil }
+        guard inPair || onDesktops || full.contains(where: { !s.order.contains($0.space) }) else { return nil }
         if let w = full.first(where: { $0.space == space }) { return (w.window.id, w.window.pid) }
         return spaces.desktopWindows(s).first { $0.bundleID == id && $0.isVisible }.map { ($0.id, $0.pid) }
     }
@@ -178,13 +199,15 @@ final class AppJumper {
         heading = (id, now)
         let s = state
         if id == AppID.desktop { jumpToDesktop(s); return }
-        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: id).first else {
+        let pair = TileID.isPair(id) ? s.places(ofTile: id).first : nil
+        let appID = pair.flatMap { splitFocus.appToActivate(in: $0, all: s.placesAnywhere) }?.id ?? id
+        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: appID).first else {
             log.write("jump \(id) method=launch")
             open(id)
             return
         }
-        if id == AppID.finder, s.fullScreenWindows(of: id).isEmpty { jumpToDesktop(s, then: app); return }
-        let front: () -> Bool = { Self.frontApp == id }
+        if id == AppID.finder, s.places(ofTile: id).isEmpty { jumpToDesktop(s, then: app); return }
+        let front: () -> Bool = { Self.frontApp == appID }
         // Measured on macOS 27.2: activate moved to the right Space every time. The exact-window call of SkyLight
         // never did, and left the app in front on the wrong Space, where activate has nothing left to do.
         let activate = Step(name: "activate") { app.activate(options: []) }
@@ -193,7 +216,7 @@ final class AppJumper {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) { app.activate(options: []) }
             return true
         }
-        var full = onDesktop ? [] : s.fullScreenWindows(of: id).map(\.space)
+        var full = onDesktop ? [] : s.places(ofTile: id).map(\.space)
         if full.isEmpty, !onDesktop { full = s.fullScreenWindowsAnywhere(of: id).map(\.space) }
         if !full.isEmpty {
             let stuck = front() && s.shown.isDisjoint(with: full)
@@ -223,7 +246,7 @@ final class AppJumper {
     func desktopSteps(_ s: SpaceReader.Snapshot) -> [Step] {
         var steps: [Step] = []
         // An app that has windows only on the desktop brings its Space along.
-        let full = Set(s.fullScreenApps)
+        let full = s.fullScreenApps
         if let w = spaces.desktopWindows(s).first(where: { $0.isVisible && $0.bundleID != AppID.finder && !full.contains($0.bundleID) }),
            let app = NSRunningApplication(processIdentifier: w.pid) {
             steps.append(Step(name: "activate-\(w.bundleID)") { app.activate(options: []) })

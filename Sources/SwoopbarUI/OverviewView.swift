@@ -72,7 +72,7 @@ public final class OverviewModel: ObservableObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: work)
         }
     }
-    public enum Target: Equatable { case tile(String), group(String), window(Int), elsewhere(display: String, app: String, onDesktop: Bool) }
+    public enum Target: Equatable { case tile(String), part(tile: String, app: String), group(String), window(Int), elsewhere(display: String, app: String, onDesktop: Bool) }
     @Published public var windowList: WindowList = .loading
 
     /// An app or one of its windows on the way from below to the top row.
@@ -111,10 +111,16 @@ public final class OverviewModel: ObservableObject {
             lowered = tile.id; working = .group(tile.id)
             tiles.removeAll { $0.id == tile.id }
             current = tiles.firstIndex { $0.id == marked } ?? 0
-            let old = groups.first { $0.id == tile.id }
-            groups.removeAll { $0.id == tile.id }
-            groups.insert(GroupModel(id: tile.id, name: tile.name, icon: tile.icon, count: (old?.count ?? 0) + 1), at: 0)
+            let apps = tile.parts.isEmpty ? [(tile.id, tile.name, tile.icon)] : tile.parts.map { ($0.id, $0.name, $0.icon) }
+            let new = apps.map { id, name, icon in GroupModel(id: id, name: name, icon: icon, count: (groups.first { $0.id == id }?.count ?? 0) + 1) }
+            groups.removeAll { g in new.contains { $0.id == g.id } }
+            groups.insert(contentsOf: new, at: 0)
         }
+    }
+    func isLowered(_ app: String) -> Bool { lowered.map { TileID.apps($0).contains(app) } ?? false }
+    func isWorking(onTile id: String) -> Bool {
+        if case .part(id, _) = working { return true }
+        return working == .tile(id)
     }
     public func finishWorking() { working = nil; lowered = nil }
     func act(_ a: WindowAction, _ t: Target) {
@@ -260,15 +266,15 @@ public struct OverviewView: View {
             ForEach(Array(model.tiles.enumerated()), id: \.element.id) { i, tile in
                 TileView(tile: tile, width: model.tileWidth, isCurrent: i == model.current, highlighted: isHighlighted(tile.id), tintOpacity: model.tintOpacity,
                          pressed: model.pressed == .tile(tile.id) && dragged == nil)
-                    .opacity(model.working == .tile(tile.id) ? 0.35 : dragged == tile.id && lowering ? 0.8 : 1)
+                    .opacity(model.isWorking(onTile: tile.id) ? 0.35 : dragged == tile.id && lowering ? 0.8 : 1)
                     .overlay(MouseArea(
                         onHover: { hover(.tile(tile.id), $0) },
                         onPress: { model.pressed = $0 ? .tile(tile.id) : nil },
                         onClick: { if model.paletteTile != nil { model.paletteTile = nil } else { model.onTile(tile.id) } },
                         onRightClick: { model.paletteTile = model.paletteTile == tile.id ? nil : tile.id },
-                        onWheelClick: { model.act(.close, .tile(tile.id)) },
+                        onWheelClick: { model.act(.close, tile.parts.isEmpty ? .tile(tile.id) : .part(tile: tile.id, app: tile.parts[$0 < 0.5 ? 0 : 1].id)) },
                         onDrag: { drag(tile.id, $0, ended: $1) }, dragsAnyWay: true))
-                    .overlay(alignment: .topLeading) { if tile.id != AppID.desktop, model.tileWidth > 70 { controls(.tile(tile.id)).padding(8) } }
+                    .overlay(alignment: .topLeading) { buttons(tile) }
                     .padding(.leading, model.gap == i ? pitch : 0)
                     .padding(.trailing, model.gap == model.tiles.count && i == model.tiles.count - 1 ? pitch : 0)
                     .offset(x: offset(i, tile.id), y: dragged == tile.id ? dragDown : 0)
@@ -289,9 +295,21 @@ public struct OverviewView: View {
     }
     private func hover(_ t: OverviewModel.Target, _ on: Bool) { model.hover(t, on) }
 
+    /// A pair has them on each side, for the window there.
+    @ViewBuilder private func buttons(_ tile: TileModel) -> some View {
+        if tile.parts.isEmpty {
+            if tile.id != AppID.desktop, model.tileWidth > 70 { controls(.tile(tile.id)).padding(8) }
+        } else if model.tileWidth > 116 {
+            HStack(spacing: 0) {
+                ForEach(tile.parts) { p in
+                    controls(.part(tile: tile.id, app: p.id), over: .tile(tile.id)).padding(8).frame(width: model.tileWidth / CGFloat(tile.parts.count), alignment: .leading)
+                }
+            }
+        }
+    }
     /// Close and minimise, like the buttons of a Mac window. Only while the pointer is on the item.
-    @ViewBuilder private func controls(_ t: OverviewModel.Target, minimize: Bool = true) -> some View {
-        if model.hovered == t, dragged == nil, model.carry == nil, model.working == nil {
+    @ViewBuilder private func controls(_ t: OverviewModel.Target, over: OverviewModel.Target? = nil, minimize: Bool = true) -> some View {
+        if model.hovered == over ?? t, dragged == nil, model.carry == nil, model.working == nil {
             HStack(spacing: 6) {
                 control(Color(red: 1, green: 0.37, blue: 0.34), "xmark", "Close window") { model.act(.close, t) }
                 if minimize { control(Color(red: 1, green: 0.74, blue: 0.18), "minus", "Minimise window") { model.act(.minimize, t) } }
@@ -425,20 +443,20 @@ public struct OverviewView: View {
         return VStack(spacing: 8) {
             Image(nsImage: g.icon).resizable().interpolation(.high).frame(width: 52, height: 52)
             Text(g.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
-            Text(model.lowered == g.id ? "Leaving full screen…" : g.isDimmed ? "Minimised or hidden" : g.count == 1 ? "1 window" : "\(g.count) windows")
+            Text(model.isLowered(g.id) ? "Leaving full screen…" : g.isDimmed ? "Minimised or hidden" : g.count == 1 ? "1 window" : "\(g.count) windows")
                 .font(.system(size: 11)).foregroundStyle(.white.opacity(0.65))
         }
         .foregroundStyle(.white)
         .padding(.vertical, 14).padding(.horizontal, 8)
         .frame(maxWidth: 170)
         .background(shape.fill(.white.opacity(on || model.expandedGroup == g.id ? 0.2 : 0.08)))
-        .opacity(model.lowered == g.id ? 0.75 : isCarried(g.id) || model.working == target ? 0.3 : g.isDimmed && !on ? 0.5 : 1)
+        .opacity(model.isLowered(g.id) ? 0.75 : isCarried(g.id) || model.working == target ? 0.3 : g.isDimmed && !on ? 0.5 : 1)
         .overlay { if on { shape.strokeBorder(Color.stripBlue, lineWidth: 3).shadow(color: .stripBlue.opacity(0.9), radius: 8) } }
         .scaleEffect(model.pressed == target ? 0.97 : on ? 1.05 : 1)
         .animation(reduceMotion ? nil : .snappy(duration: 0.14), value: on)
         .animation(reduceMotion ? nil : .snappy(duration: 0.1), value: model.pressed)
         .overlay(MouseArea(onHover: { hover(target, $0) }, onPress: { model.pressed = $0 ? target : nil }, onClick: { model.onGroup(g.id) },
-                           onWheelClick: { model.act(.close, target) },
+                           onWheelClick: { _ in model.act(.close, target) },
                            onDrag: { model.drag(g.id, window: nil, $0, ended: $1) }, dragsAnyWay: true))
         .overlay(alignment: .topLeading) { controls(target, minimize: !g.isDimmed).padding(8) }
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton).accessibilityAction { model.onGroup(g.id) }
@@ -471,7 +489,7 @@ public struct OverviewView: View {
                                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.white.opacity(model.hovered == target ? 0.18 : 0)))
                                 .opacity(isCarried(g.id, window: w.id) || model.working == target ? 0.3 : w.isMinimized ? 0.55 : 1)
                                 .overlay(MouseArea(onHover: { hover(target, $0) }, onPress: { model.pressed = $0 ? target : nil }, onClick: { model.onWindow(w.id) },
-                                                   onWheelClick: { model.act(.close, target) },
+                                                   onWheelClick: { _ in model.act(.close, target) },
                                                    onDrag: { model.drag(g.id, window: w.id, $0, ended: $1) }, dragsAnyWay: true))
                                 .overlay(alignment: .trailing) { controls(target, minimize: !w.isMinimized).padding(.trailing, 8) }
                                 .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton).accessibilityAction { model.onWindow(w.id) }

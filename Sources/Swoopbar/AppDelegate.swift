@@ -35,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UsesServices {
         welcome.onInputs = { [weak self] in self?.showState() }
         showState()
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(spaceChanged), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(appChanged), name: NSWorkspace.didActivateApplicationNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(displaysChanged), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         pictures.log = { [weak self] in self?.log.write($0) }
         pictures.isOn = preferences.showsPictures
@@ -45,7 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UsesServices {
             self.hold.showPicture(p, of: id)
         }
         spaceChanged()
-        for t in services.currentTiles(screen: .underCursor).tiles { _ = catalog.icon(t.id) }       // so that the first strip opens at once
+        for t in services.currentTiles(screen: .underCursor).tiles { TileID.apps(t.id).forEach { _ = catalog.icon($0) } }       // so that the first strip opens at once
         if isNew { welcome.open() }
     }
     func applicationWillTerminate(_ n: Notification) { thumb.stop(); trackpad.stop(); PanelSpace.shared?.close() }
@@ -61,6 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UsesServices {
         hold.displaysChanged()
         overview.displaysChanged()
     }
+    @objc private func appChanged() { jumper.noteFocus() }
     @objc private func spaceChanged() {
         jumper.spaceChanged()
         jumper.instant.note()
@@ -80,7 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UsesServices {
             guard s.current?.id == id else { return }
             if s.current?.kind == .desktop {
                 self.pictures.refreshDesktop(.underCursor, s.display) { [weak self] in self?.spaces.snapshot(screen: .underCursor).current?.id == id }
-            } else { self.services.refreshPictures(s, only: s.currentApp) }
+            } else { self.services.refreshPictures(s, first: s.currentTile) }
         }
     }
 }

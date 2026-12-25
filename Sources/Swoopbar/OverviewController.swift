@@ -28,8 +28,8 @@ final class OverviewController: UsesServices {
     func showPicture(_ p: NSImage?, of id: PictureKey) {
         guard isUp else { return }
         let m = overview.model
-        if id.display == display { if let i = m.tiles.firstIndex(where: { $0.id == id.app }) { m.tiles[i].picture = p } }
-        else if let d = m.others.firstIndex(where: { $0.id == id.display }), let i = m.others[d].tiles.firstIndex(where: { $0.id == id.app }) { m.others[d].tiles[i].picture = p }
+        if id.display == display { if let i = m.tiles.firstIndex(where: { $0.id == id.tile }) { m.tiles[i].setPicture(p, of: id.app) } }
+        else if let d = m.others.firstIndex(where: { $0.id == id.display }), let i = m.others[d].tiles.firstIndex(where: { $0.id == id.tile }) { m.others[d].tiles[i].setPicture(p, of: id.app) }
     }
 
     private func connect() {
@@ -56,9 +56,8 @@ final class OverviewController: UsesServices {
         m.onColor = { [weak self] id, color in
             guard let self else { return }
             self.preferences.setColor(color, for: id)
-            let tint = color?.rgb ?? self.catalog.automaticColor(id)
-            if let i = m.tiles.firstIndex(where: { $0.id == id }) { m.tiles[i].tint = tint }
-            for d in m.others.indices { if let i = m.others[d].tiles.firstIndex(where: { $0.id == id }) { m.others[d].tiles[i].tint = tint } }
+            m.tiles = m.tiles.map(self.services.recolored)
+            for d in m.others.indices { m.others[d].tiles = m.others[d].tiles.map(self.services.recolored) }
         }
         m.onGroup = { [weak self] id in self?.selectGroup(id) }
         m.onActivateGroup = { [weak self] id in self?.leave("app \(id)") { self?.jumper.jump(to: id, on: self?.display, onDesktop: true, landed: $0) } }
@@ -104,7 +103,7 @@ final class OverviewController: UsesServices {
         let windows = spaces.desktopWindows(t.snapshot), groups = WindowGroup.group(windows)
         groupPIDs = Dictionary(uniqueKeysWithValues: groups.map { ($0.id, $0.pid) })
         frontWindows = Dictionary(windows.filter(\.isVisible).map { ($0.bundleID, $0.id) } + windows.map { ($0.bundleID, $0.id) }) { first, _ in first }
-        let tiles = services.models(t.tiles, on: display)
+        let tiles = services.models(t.tiles, in: t.snapshot, windows: windows)
         let boxes = boxes(groups)
         fillOthers(t.snapshot)
         if m.tiles != tiles { m.tiles = tiles }
@@ -135,8 +134,9 @@ final class OverviewController: UsesServices {
             guard let id = screen.uuid else { continue }
             if id == s.display { mine = name; continue }
             let t = services.currentTiles(display: id)
-            others.append(DisplayModel(id: id, name: name, tiles: services.models(t.tiles, on: id), current: t.start,
-                                       groups: boxes(WindowGroup.group(spaces.desktopWindows(t.snapshot)))))
+            let windows = spaces.desktopWindows(t.snapshot)
+            others.append(DisplayModel(id: id, name: name, tiles: services.models(t.tiles, in: t.snapshot, windows: windows), current: t.start,
+                                       groups: boxes(WindowGroup.group(windows))))
         }
         if m.displayName != mine { m.displayName = mine }
         if m.others != others { m.others = others }
@@ -251,13 +251,23 @@ final class OverviewController: UsesServices {
         }
         guard !maker.isRunning, !isLeaving, let screen = NSScreen.with(uuid: display) ?? .underCursor else { return }
         let id: String, target: FullScreenMaker.Target
+        var alsoLeaves: SpaceWindow?         // the other window of a pair that goes down as a whole
+        func place(_ tile: String) -> FullScreenPlace? {
+            let s = spaces.snapshot(screen: screen), all = s.places(ofTile: tile)
+            return all.first { $0.space == s.current?.id } ?? all.first
+        }
         switch t {
         case .elsewhere: return
-        case .tile(let app):
-            let s = spaces.snapshot(screen: screen), all = s.fullScreenWindows(of: app)
-            guard let w = all.first(where: { $0.space == s.current?.id }) ?? all.first else { return }
+        case .tile(let tile):
+            // Close and minimise of a pair name one of its apps, see below.
+            guard let p = place(tile), let w = p.apps.first?.window, action == .leaveFullScreen || !TileID.isPair(tile) else { return }
+            id = tile
+            target = .init(pid: w.pid, window: w.id, element: nil, fullScreenSpace: p.space)
+            if TileID.isPair(tile) { alsoLeaves = p.apps.last?.window }
+        case .part(let tile, let app):
+            guard let p = place(tile), let w = p.apps.first(where: { $0.id == app })?.window else { return }
             id = app
-            target = .init(pid: w.window.pid, window: w.window.id, element: nil, fullScreenSpace: w.space)
+            target = .init(pid: w.pid, window: w.id, element: nil, fullScreenSpace: p.space)
         case .group(let app):
             guard let g = m.groups.first(where: { $0.id == app }), let pid = groupPIDs[app], let window = frontWindows[app] else { return }
             if g.count > 1 { if m.expandedGroup != app { selectGroup(app) }; return }       // which one? show the list
@@ -276,7 +286,12 @@ final class OverviewController: UsesServices {
         jumper.cancelPending()
         Task { @MainActor in
             let began = now
-            let outcome = await maker.perform(action, target)
+            var outcome = await maker.perform(action, target)
+            // macOS leaves the other window full screen, in the same Space or a new one.
+            if case .done = outcome, let w = alsoLeaves, !maker.isCancelled,
+               let space = spaces.snapshot(screen: screen).placesAnywhere.first(where: { $0.apps.contains { $0.window?.id == w.id } })?.space {
+                outcome = await maker.perform(action, .init(pid: w.pid, window: w.id, element: nil, fullScreenSpace: space))
+            }
             log.write("\(action) \(id): \(outcome) ms=\(Int((now - began) * 1000))\(maker.stages)")
             guard overview.isOpen, m.working == shown else { return }
             if outcome == .needsAnswer {        // unsaved changes, most likely: the app's own question must be seen

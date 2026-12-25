@@ -25,9 +25,16 @@ final class SpaceReader {
     struct Snapshot {
         let all: [DisplaySpaces]
         let here: DisplaySpaces?
-        /// Bundle ids of full-screen apps, left to right.
-        let fullScreenApps: [String]
-        let currentApp: String?
+        /// Full-screen Spaces with their apps, left to right: on this display, and on every display.
+        let places: [FullScreenPlace]
+        let placesAnywhere: [FullScreenPlace]
+        /// The tiles of the full-screen Spaces, each once.
+        var fullScreenTiles: [String] { FullScreenPlace.tiles(places) }
+        /// Bundle ids of the full-screen apps, those of a pair too.
+        var fullScreenApps: Set<String> { Set(places.flatMap(\.apps).map(\.id)) }
+        /// nil while a desktop shows.
+        var currentTile: String? { places.first { $0.space == current?.id }?.tile }
+        func places(ofTile id: String) -> [FullScreenPlace] { places.filter { $0.tile == id } }
         var display: String { here?.display ?? "" }
         var current: Space? { here?.currentSpace }
         /// Ids of the Spaces, left to right.
@@ -38,27 +45,19 @@ final class SpaceReader {
         var shown: Set<Int> { DisplaySpaces.shown(all) }
         var others: [DisplaySpaces] { all.filter { $0.display != display } }
 
-        /// Full-screen windows of an app with the Space of each.
-        func fullScreenWindows(of id: String) -> [(space: Int, window: SpaceWindow)] { Self.windows(of: id, here?.spaces ?? []) }
-        func fullScreenWindowsAnywhere(of id: String) -> [(space: Int, window: SpaceWindow)] { Self.windows(of: id, all.flatMap(\.spaces)) }
-        private static func windows(of id: String, _ spaces: [Space]) -> [(space: Int, window: SpaceWindow)] {
-            spaces.filter { $0.kind == .fullScreen }.flatMap { s in
-                s.windows.filter { NSRunningApplication(processIdentifier: $0.pid)?.bundleIdentifier == id }.map { (s.id, $0) }
-            }
+        /// Full-screen windows of an app with the Space of each, those in a pair too.
+        func fullScreenWindowsAnywhere(of app: String) -> [(space: Int, window: SpaceWindow)] {
+            placesAnywhere.flatMap { p in p.apps.filter { $0.id == app }.compactMap { a in a.window.map { (p.space, $0) } } }
         }
         private static func desktops(_ d: [DisplaySpaces]) -> Set<Int> { Set(d.flatMap(\.spaces).filter { $0.kind == .desktop }.map(\.id)) }
     }
 
     func snapshot(screen: NSScreen?) -> Snapshot { snapshot(display: screen?.uuid) }
     func snapshot(display: String?) -> Snapshot {
-        guard let raw = displays?(connection)?.takeRetainedValue() as? [[String: Any]] else { return Snapshot(all: [], here: nil, fullScreenApps: [], currentApp: nil) }
+        guard let raw = displays?(connection)?.takeRetainedValue() as? [[String: Any]] else { return Snapshot(all: [], here: nil, places: [], placesAnywhere: []) }
         let all = DisplaySpaces.parse(raw), here = DisplaySpaces.of(display, in: all)
-        func app(_ pid: Int32) -> String? { NSRunningApplication(processIdentifier: pid)?.bundleIdentifier }
-        var seen = Set<String>()
-        let apps = (here?.spaces ?? []).filter { $0.kind == .fullScreen }.flatMap(\.pids).compactMap(app).filter { seen.insert($0).inserted }
-        let current = here?.currentSpace
-        return Snapshot(all: all, here: here, fullScreenApps: apps,
-                        currentApp: current?.kind == .fullScreen ? current?.pids.compactMap(app).first : nil)
+        func places(_ s: [Space]) -> [FullScreenPlace] { s.compactMap { FullScreenPlace($0) { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier } } }
+        return Snapshot(all: all, here: here, places: places(here?.spaces ?? []), placesAnywhere: places(all.flatMap(\.spaces)))
     }
 
     func space(ofWindow id: Int) -> Int? {
@@ -66,9 +65,10 @@ final class SpaceReader {
     }
 
     /// Regular windows that belong to a desktop Space of the display, front to back. Reads no titles.
-    func desktopWindows(_ snapshot: Snapshot) -> [DesktopWindow] {
+    /// `only` asks about one of its desktops.
+    func desktopWindows(_ snapshot: Snapshot, only: Int? = nil) -> [DesktopWindow] {
         guard let list = CGWindowListCopyWindowInfo([.excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
-        let desktops = snapshot.desktopIDs
+        let desktops = only.map { [$0] } ?? snapshot.desktopIDs
         guard !desktops.isEmpty else { return [] }
         let flags = windowFlags(spaces: desktops)
         var apps: [Int32: NSRunningApplication?] = [:]

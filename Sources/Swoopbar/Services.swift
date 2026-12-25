@@ -19,14 +19,14 @@ final class Services {
     func currentTiles(screen: NSScreen?) -> (tiles: [Tile], start: Int, snapshot: SpaceReader.Snapshot) { currentTiles(display: screen?.uuid) }
     func currentTiles(display: String?) -> (tiles: [Tile], start: Int, snapshot: SpaceReader.Snapshot) {
         let s = spaces.snapshot(display: display)
-        var apps = s.fullScreenApps
+        var apps = s.fullScreenTiles
         if s.all.isEmpty {        // Spaces cannot be read: the usual apps that are running
             let running = Set(NSWorkspace.shared.runningApplications.compactMap(\.bundleIdentifier))
             apps = orders.order(s.display).saved.filter(running.contains)
         }
         if orders.learn(apps, on: s.display) { preferences.displayOrders = orders.saved }
         let tiles = orders.order(s.display).tiles(fullScreen: apps)
-        let start = StartTile.index(tiles: tiles, currentKind: s.current?.kind, currentApp: s.currentApp,
+        let start = StartTile.index(tiles: tiles, currentKind: s.current?.kind, currentTile: s.currentTile,
                                     frontmost: NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
         return (tiles, start, s)
     }
@@ -34,24 +34,48 @@ final class Services {
         orders.reorder(visible: visible, on: display)
         preferences.displayOrders = orders.saved
     }
-    func models(_ tiles: [Tile], on display: String) -> [TileModel] {
-        tiles.map { TileModel(id: $0.id, name: catalog.name($0.id), icon: catalog.icon($0.id),
-                              tint: preferences.color(for: $0.id)?.rgb ?? catalog.automaticColor($0.id),
-                              picture: pictures.picture(PictureKey(display: display, app: $0.id))) }
+    /// `windows` are those of the desktops of `s`, if the caller has them already.
+    func models(_ tiles: [Tile], in s: SpaceReader.Snapshot, windows: [DesktopWindow]? = nil) -> [TileModel] {
+        tiles.map { t in
+            guard TileID.isPair(t.id) else {
+                let desk = t.id == AppID.desktop ? DesktopIcons.choose(desktopApps(s, windows)) : ([], 0)
+                return TileModel(id: t.id, name: catalog.name(t.id), icon: catalog.icon(t.id), tint: tint(t.id),
+                                 picture: pictures.picture(PictureKey(display: s.display, tile: t.id)), smallIcons: desk.0.map(catalog.icon), more: desk.1)
+            }
+            // As they are on the screen, from left to right.
+            let apps = s.places(ofTile: t.id).first?.apps.map(\.id) ?? TileID.apps(t.id)
+            return TileModel(pair: t.id, apps.map { TileModel.Part(id: $0, name: catalog.name($0), icon: catalog.icon($0), tint: tint($0, in: t.id),
+                                                                   picture: pictures.picture(PictureKey(display: s.display, tile: t.id, app: $0))) })
+        }
+    }
+    /// A pair has the colours of its two apps, unless it was given one of its own.
+    private func tint(_ app: String, in tile: String? = nil) -> RGB {
+        (tile.flatMap(preferences.color) ?? preferences.color(for: app))?.rgb ?? catalog.automaticColor(app)
+    }
+    func recolored(_ t: TileModel) -> TileModel {
+        var t = t
+        t.tint = t.parts.isEmpty ? tint(t.id) : t.tint
+        for i in t.parts.indices { t.parts[i].tint = tint(t.parts[i].id, in: t.id) }
+        return t
+    }
+    /// Apps with a window that can be seen on the desktop where the tile leads.
+    private func desktopApps(_ s: SpaceReader.Snapshot, _ windows: [DesktopWindow]?) -> [String] {
+        if let windows, s.desktopIDs.count == 1 { return DesktopIcons.apps(windows) }
+        return jumper.desktop(of: s).map { DesktopIcons.apps(spaces.desktopWindows(s, only: $0)) } ?? []
     }
     var tintOpacity: Double { TintStrength.opacity(preferences.tintStrength) }
 
-    /// One window for each full-screen app of each display.
-    func refreshPictures(_ s: SpaceReader.Snapshot, only app: String? = nil) {
+    /// One window for each full-screen app of each display; a pair has two. `first` is the tile to begin with.
+    func refreshPictures(_ s: SpaceReader.Snapshot, first tile: String? = nil) {
         guard pictures.isOn else { return }
         var seen = Set<PictureKey>()
         let all = s.all.flatMap { d in
-            d.spaces.filter { $0.kind == .fullScreen }.flatMap(\.windows).compactMap { w in
-                NSRunningApplication(processIdentifier: w.pid)?.bundleIdentifier.map { (id: PictureKey(display: d.display, app: $0), window: w.id) }
+            s.placesAnywhere.filter { p in d.spaces.contains { $0.id == p.space } }.flatMap { p in
+                p.apps.compactMap { a in a.window.map { (id: PictureKey(display: d.display, tile: p.tile, app: TileID.isPair(p.tile) ? a.id : nil), window: $0.id) } }
             }
         }.filter { seen.insert($0.id).inserted }
-        let first = app.map { PictureKey(display: s.display, app: $0) }
-        pictures.refresh(all.filter { $0.id == first } + all.filter { $0.id != first }, displays: s.all.map(\.display))
+        func isFirst(_ k: PictureKey) -> Bool { k.display == s.display && k.tile == tile }
+        pictures.refresh(all.filter { isFirst($0.id) } + all.filter { !isFirst($0.id) }, displays: s.all.map(\.display))
     }
 
     func showPictures(_ on: Bool) {

@@ -94,6 +94,17 @@ move(tile(2)); spin(0.3); view1.cacheDisplay(in: view1.bounds, to: rep1)
 try? rep1.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "build/samples/overview-buttons.png"))
 wheel(tile(3)); expect("wheel click closes", got == ["close tile(\"d\")"])
 m.working = .tile("d"); wheel(tile(3)); expect("one action at a time", got.isEmpty); m.working = nil
+// Two apps on one tile: each half closes its own window, the whole tile is one jump and comes down as two apps.
+let four = m.tiles, below4 = m.groups, pairID = TileID.of(["c", "x"])!
+m.tiles[2] = TileModel(pair: pairID, ["x", "c"].map { .init(id: $0, name: $0, icon: icon, tint: RGB(0.5, 0.5, 0.5)) }); spin(0.3)
+func inPair(_ x: CGFloat, _ y: CGFloat = 0) -> NSPoint { NSPoint(x: tile(2).x + x, y: tile(2).y + y) }
+got = []; click(inPair(-30)); click(inPair(30)); expect("a pair is one tile to jump to", got == ["tile \(pairID)", "tile \(pairID)"])
+wheel(inPair(-30)); wheel(inPair(30)); expect("wheel click closes the half under it", got == ["close part(tile: \"\(pairID)\", app: \"x\")", "close part(tile: \"\(pairID)\", app: \"c\")"])
+move(inPair(0)); spin(0.2); click(inPair(-60, 60)); move(inPair(0)); spin(0.2); click(inPair(18, 60))
+expect("red button on each half", got == ["close part(tile: \"\(pairID)\", app: \"x\")", "close part(tile: \"\(pairID)\", app: \"c\")"])
+move(inPair(0)); spin(0.2); click(inPair(44, 60)); expect("yellow button of the right half", got == ["minimize part(tile: \"\(pairID)\", app: \"c\")"])
+m.lower(m.tiles[2]); expect("a pair comes down as two apps", m.tiles.map(\.id) == ["a", "b", "d"] && m.groups.prefix(2).map(\.id) == ["x", "c"] && m.isFrozen)
+m.finishWorking(); m.tiles = four; m.groups = below4; spin(0.3)
 m.tiles[0] = TileModel(id: AppID.desktop, name: "Desktop", icon: icon, tint: RGB(0.5, 0.5, 0.5)); spin(0.2)
 move(tile(0)); spin(0.2); wheel(tile(0)); send(.leftMouseDown, tile(0)); send(.leftMouseDragged, below); send(.leftMouseUp, below)
 expect("the desktop cannot be closed or lowered", got.isEmpty)

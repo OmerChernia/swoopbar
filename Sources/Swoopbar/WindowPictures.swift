@@ -3,8 +3,8 @@ import ScreenCaptureKit
 import SwoopbarCore
 import SwoopbarUI
 
-/// A tile's picture. The same app may have a window on each display.
-struct PictureKey: Hashable { let display, app: String }
+/// A tile's picture. The same app may have a window on each display, and a pair has a picture of each app.
+struct PictureKey: Hashable { let display, tile: String; var app: String? = nil }
 
 /// Small still pictures of windows for the tiles. In memory only: never written to disk, no sound, no video. The log gets counts only.
 /// Does nothing until the user chose the picture view and macOS allows Screen Recording.
@@ -54,7 +54,7 @@ final class WindowPictures {
     /// Takes new pictures in the background, one after another. `windows` has one window for each tile; pictures of other tiles go away.
     func refresh(_ windows: [(id: PictureKey, window: Int)], displays: [String], atMostEvery seconds: TimeInterval = 2) {
         guard isReady() else { return }
-        let alive = Set(windows.map(\.id) + displays.map { PictureKey(display: $0, app: AppID.desktop) })
+        let alive = Set(windows.map(\.id) + displays.map { PictureKey(display: $0, tile: AppID.desktop) })
         pictures = pictures.filter { alive.contains($0.key) }
         generation += 1
         let g = generation
@@ -88,7 +88,7 @@ final class WindowPictures {
             guard let image = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: source, excludingApplications: own, exceptingWindows: []), configuration: c)
             else { self?.log("pictures: desktop failed"); return }
             guard let self, self.isOn, stillThere() else { self?.log("pictures: desktop stopped"); return }
-            self.keep(image, for: PictureKey(display: display, app: AppID.desktop))
+            self.keep(image, for: PictureKey(display: display, tile: AppID.desktop))
             self.log("pictures: desktop taken")
         }
     }

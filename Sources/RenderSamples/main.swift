@@ -60,6 +60,27 @@ let pictured = fixed.enumerated().map { i, t in TileModel(id: t.id, name: t.name
 render(strip(pictured, 4, 2560, 0.41), "strip-pictures", CGSize(width: 1700, height: 260), colors: green)
 render(strip(pictured, 4, 2560, 0.41), "strip-pictures-light", CGSize(width: 1700, height: 260), dark: false, colors: light)
 
+// Split View: two apps on one tile, and the apps that wait on the desktop.
+func splitTiles(pictures: Bool) -> [TileModel] {
+    func part(_ t: TileModel, _ i: Int) -> TileModel.Part { .init(id: t.id, name: t.name, icon: t.icon, tint: t.tint, picture: pictures ? fakeWindow(i) : nil) }
+    var t = pictures ? pictured : fixed
+    let here = ["com.apple.finder", "com.apple.TextEdit", "com.apple.Preview"].map(catalog.icon)
+    t[0] = TileModel(id: t[0].id, name: t[0].name, icon: t[0].icon, tint: t[0].tint, picture: t[0].picture, smallIcons: here, more: 3)
+    t[2] = TileModel(pair: TileID.of([t[2].id, t[3].id])!, [part(t[2], 1), part(t[3], 2)])
+    t.remove(at: 3)
+    return t
+}
+for dark in [true, false] {
+    let end = dark ? "" : "-light", colors = dark ? green : light, size = CGSize(width: 1700, height: 260)
+    render(strip(splitTiles(pictures: false), 4, 2560, 0.5), "strip-split" + end, size, dark: dark, colors: colors)
+    render(strip(splitTiles(pictures: true), 4, 2560, 0.41), "strip-split-pictures" + end, size, dark: dark, colors: colors)
+    let o = OverviewModel()
+    o.tiles = splitTiles(pictures: false); o.current = 2; o.visible = true; o.tintOpacity = TintStrength.opacity(0.5); o.hovered = .tile(o.tiles[2].id)
+    o.groups = ["com.apple.finder", "com.apple.TextEdit", "com.apple.Preview"].map { GroupModel(id: $0, name: catalog.name($0), icon: catalog.icon($0), count: 1) }
+    render(OverviewView(model: o), "overview-split" + end, CGSize(width: 1800, height: 600), dark: dark, colors: colors)
+}
+render(strip(splitTiles(pictures: false) + extra, 12, 1440, 0.5), "strip-split-many", CGSize(width: 1440, height: 200), colors: green)
+
 let o = OverviewModel()
 o.tiles = fixed; o.current = 2; o.visible = true; o.tintOpacity = TintStrength.opacity(0.5)
 o.groups = ["com.apple.finder", "com.apple.Preview", "com.apple.Terminal", "com.apple.TextEdit", "com.apple.Photos"].enumerated().map {

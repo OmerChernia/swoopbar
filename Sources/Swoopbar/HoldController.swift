@@ -10,6 +10,7 @@ final class HoldController: UsesServices {
     private var holder: InputSource?         // whose hold this is; the other one is ignored meanwhile
     private var hold = HoldMachine()
     private var holdTiles: [Tile] = []
+    private var holdModels: [TileModel]?     // made right after the press, long before the strip shows
     private var holdStart = 0
     private var holdScreen: NSScreen?        // chosen at the press; the pointer may leave it, the hold does not
     private var holdDisplay = ""
@@ -30,7 +31,7 @@ final class HoldController: UsesServices {
         strip.hide("displays changed")
     }
     func showPicture(_ p: NSImage?, of id: PictureKey) {
-        if stripShown, id.display == holdDisplay, let i = strip.model.tiles.firstIndex(where: { $0.id == id.app }) { strip.model.tiles[i].picture = p }
+        if stripShown, id.display == holdDisplay, let i = strip.model.tiles.firstIndex(where: { $0.id == id.tile }) { strip.model.tiles[i].setPicture(p, of: id.app) }
     }
 
     func handle(_ e: InputEvent, from source: InputSource) {
@@ -74,6 +75,12 @@ final class HoldController: UsesServices {
         let timer = Timer(timeInterval: 0.02, repeats: true) { [weak self] _ in self?.holdTick() }
         RunLoop.main.add(timer, forMode: .common)
         holdTimer = timer
+        holdModels = nil
+        let began = hold.session
+        DispatchQueue.main.async { [weak self] in
+            guard let self, began != nil, self.isHolding, self.holdModels == nil else { return }
+            self.holdModels = self.services.models(t.tiles, in: t.snapshot)
+        }
     }
     private func holdTick() {
         finishHold()
@@ -109,7 +116,7 @@ final class HoldController: UsesServices {
         guard h.shouldShow(at: now), let screen = holdScreen else { return }
         stripShown = true
         overview.close("strip")
-        strip.model.tiles = services.models(holdTiles, on: holdDisplay)
+        strip.model.tiles = holdModels ?? services.models(holdTiles, in: spaces.snapshot(display: holdDisplay))
         strip.model.tintOpacity = services.tintOpacity
         strip.model.current = holdStart
         strip.model.selected = index

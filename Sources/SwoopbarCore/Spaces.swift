@@ -74,12 +74,12 @@ public struct DisplaySpaces: Equatable {
 }
 
 public enum StartTile {
-    /// The tile of what is on the screen now: the full-screen app, else the desktop.
-    public static func index(tiles: [Tile], currentKind: Space.Kind?, currentApp: String?, frontmost: String?) -> Int {
+    /// The tile of what is on the screen now: the full-screen app or pair, else the desktop.
+    public static func index(tiles: [Tile], currentKind: Space.Kind?, currentTile: String?, frontmost: String?) -> Int {
         func at(_ id: String?) -> Int? { id.flatMap { id in tiles.firstIndex { $0.id == id } } }
         let desktop = at(AppID.desktop) ?? 0
         switch currentKind {
-        case .fullScreen: return at(currentApp) ?? at(frontmost) ?? desktop
+        case .fullScreen: return at(currentTile) ?? at(frontmost) ?? desktop
         case .desktop: return desktop
         default: return at(frontmost) ?? desktop
         }

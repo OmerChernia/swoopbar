@@ -37,8 +37,14 @@ public struct TileOrder: Equatable {
     /// True if anything was new.
     public mutating func learn(_ fullScreen: [String]) -> Bool {
         let before = saved.count
-        for id in fullScreen where !saved.contains(id) { saved.append(id) }
+        for id in fullScreen where !saved.contains(id) { saved.insert(id, at: place(of: id)) }
         return saved.count != before
+    }
+
+    /// A pair starts where the first of its apps was. An app that leaves a pair and had no place of its own stays next to it.
+    private func place(of new: String) -> Int {
+        let near = TileID.isPair(new) ? saved.firstIndex(where: TileID.apps(new).contains) : saved.firstIndex { TileID.isPair($0) && TileID.apps($0).contains(new) }
+        return near.map { $0 + 1 } ?? saved.count
     }
 
     /// The list stands still during a hold. The app to jump to at the end of it, or nil if it is gone by then.
@@ -48,10 +54,17 @@ public struct TileOrder: Equatable {
 
     /// Save a new order of the visible tiles. Tiles that are not visible now keep their slots.
     public mutating func reorder(visible: [String]) {
-        let set = Set(visible)
+        let set = Set(visible), before = saved.filter(set.contains)
         var next = visible.makeIterator()
         var order = saved.map { set.contains($0) ? next.next()! : $0 }
         while let id = next.next() { order.append(id) }
+        // The apps of a pair that was moved come along, so that they are there when it is split.
+        if before.count == visible.count, before != visible,
+           let moved = visible.first(where: { id in TileID.isPair(id) && before.filter { $0 != id } == visible.filter { $0 != id } }) {
+            let hidden = TileID.apps(moved).filter { !set.contains($0) && order.contains($0) }
+            order.removeAll(where: hidden.contains)
+            order.insert(contentsOf: hidden, at: order.firstIndex(of: moved)! + 1)
+        }
         saved = order
     }
 
