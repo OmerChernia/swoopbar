@@ -93,20 +93,21 @@ The still images are drawn by `swift run RenderSamples`, with made-up windows.
 
 ## What you need
 
-- macOS 26 or later.
+- macOS 26 or later. Instant jumps need macOS 27; on macOS 26 every jump uses the macOS slide.
 - For the mouse: an MX Master or M720 Triathlon connected over Bluetooth, and Logi Options+ running. A USB receiver does not work.
   The M720 needs 0.2.2 or later.
 - For the trackpad: nothing else.
 
 ### What was tried
 
-This is a young project, used on two Macs so far. On the second one, installing, the trackpad and the M720 worked; the rest of the table is
-about the first.
+This is a young project, used on two Macs so far. The first has macOS 27.2 and an MX Master 3S, the second
+macOS 26.6.2 and an M720. On the second one, installing, the trackpad and the thumb button worked. Window pictures and two
+displays were tried only on the first.
 
 | | Tried | Not tried |
 | --- | --- | --- |
 | macOS | 27.2 and 26.6.2 | Other versions |
-| Mac | A MacBook Pro with M1, and a Mac with M1 Pro | Other Macs. Intel has not even been built |
+| Mac | MacBook Pro with M1 and with M1 Pro | Other Macs. Intel has not even been built |
 | Mouse | MX Master 3S and M720 Triathlon over Bluetooth | Every other mouse |
 | Trackpad | The built-in one | Magic Trackpad |
 | Displays | The built-in one with one external, each with its own Spaces | Three or more, one shared set of Spaces, unplugging while in use |
@@ -131,7 +132,7 @@ Nothing is asked for at launch. The first window explains each permission, and y
 | Permission | Needed for | Without it |
 | --- | --- | --- |
 | Bluetooth | The mouse's thumb button | Use the trackpad |
-| Device Control and Data Access (called Accessibility before macOS 27) | Instant jumps, choosing, closing and minimising windows, full screen by dragging | Jumps use the macOS slide |
+| Device Control and Data Access (called Accessibility before macOS 27) | Instant jumps, choosing, closing and minimising windows, full screen by dragging | Jumps use the macOS slide, as they always do on macOS 26 |
 | Screen & System Audio Recording | Pictures on tiles | Tiles show a colour |
 
 The second one is broad: macOS has no smaller permission for controlling windows.
@@ -190,7 +191,7 @@ control permission for your terminal. `--record-touches <file>` saves 75 seconds
 
 ## Known limits
 
-- Without the control permission, or when an instant jump fails, the jump uses the macOS slide.
+- On macOS 26, without the control permission, or when an instant jump fails, the jump uses the macOS slide.
 - A window that has no full screen of its own cannot be dragged up.
 - Some windows forbid pictures. Their tiles keep the colour.
 - A tile stands for an app. If an app has several full-screen windows, you cannot choose which one yet.
