@@ -40,7 +40,7 @@ when it comes from a browser, but not when it comes this way. So install it only
 
 ### Download it in the browser
 
-1. Get **Swoopbar-0.2.1.zip** from [Releases](https://github.com/OmerChernia/swoopbar/releases). Double-click it if your browser has not
+1. Get **Swoopbar-0.2.2.zip** from [Releases](https://github.com/OmerChernia/swoopbar/releases). Double-click it if your browser has not
    unpacked it, and drag Swoopbar to Applications.
 2. Open Swoopbar. macOS says that it could not check the app, and does not open it. Click **Done**, not Move to Trash.
 3. Within an hour, go to **System Settings > Privacy & Security**, scroll down to **Security**, and click **Open Anyway** next to the
@@ -95,7 +95,7 @@ The still images are drawn by `swift run RenderSamples`, with made-up windows.
 
 - macOS 26 or later.
 - For the mouse: an MX Master or M720 Triathlon connected over Bluetooth, and Logi Options+ running. A USB receiver does not work.
-  The M720 was added in 0.2.1 and is not confirmed on a real one yet.
+  The M720 needs 0.2.2 or later and is not confirmed on a real one yet.
 - For the trackpad: nothing else.
 
 ### What was tried
@@ -107,7 +107,7 @@ about the first.
 | --- | --- | --- |
 | macOS | 27.2 | 26, and 27 before 27.2 |
 | Mac | A MacBook Pro with M1 | Other Macs. Intel has not even been built |
-| Mouse | MX Master 3S over Bluetooth | Every other mouse, and the M720 with version 0.2.1 |
+| Mouse | MX Master 3S over Bluetooth | Every other mouse, and the M720 with version 0.2.2 |
 | Trackpad | The built-in one | Magic Trackpad |
 | Displays | The built-in one with one external, each with its own Spaces | Three or more, one shared set of Spaces, unplugging while in use |
 

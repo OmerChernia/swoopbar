@@ -15,8 +15,9 @@ public enum ThumbMouse: String, CaseIterable, Sendable {
         public var name: String, productID: Int?, isMouse: Bool?
         public init(name: String, productID: Int? = nil, isMouse: Bool? = nil) { self.name = name; self.productID = productID; self.isMouse = isMouse }
         public var model: ThumbMouse? {
-            guard isMouse != false else { return nil }
-            return ThumbMouse.allCases.first { m in productID.map(m.productIDs.contains) ?? false } ?? ThumbMouse.allCases.first { name.contains($0.rawValue) }
+            // The id settles it: the M720 presents itself as a keyboard first, for its extra buttons.
+            if let known = ThumbMouse.allCases.first(where: { m in productID.map { m.productIDs.contains($0) } ?? false }) { return known }
+            return isMouse == false ? nil : ThumbMouse.allCases.first { name.contains($0.rawValue) }
         }
     }
 
