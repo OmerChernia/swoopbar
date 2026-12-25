@@ -7,8 +7,8 @@
 # SWOOPBAR_DEST puts the app in another folder, without opening it. SWOOPBAR_URL takes the ZIP from elsewhere. Both are for tests.
 set -euo pipefail
 
-VERSION=0.2.0
-SHA256=a4bd2aa63d55a6343ad3064abbfb23b15921cab780f4fe4383a56e64f4acfb9e
+VERSION=0.2.1
+SHA256=9c9befb0ef7321c2fc3a400f4b13db3ef08bd6d07a5430b751781daee5ee6cd8
 SIGNED='identifier "io.github.omerchernia.swoopbar" and certificate leaf = H"7c73e34af7fcf488675ec09ed86f39a865416409"'
 
 URL=${SWOOPBAR_URL:-https://github.com/OmerChernia/swoopbar/releases/download/v$VERSION/Swoopbar-$VERSION.zip}

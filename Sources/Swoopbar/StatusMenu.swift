@@ -48,7 +48,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         case nil: ("No input chosen yet", "Choose the mouse or the trackpad in Set Up.")
         case .starting: ("Starting…", "")
         case .listening: ("Mouse connected. Hold the thumb button.", "")
-        case .searching: ("Mouse not found", "Move the mouse, or turn it off and on. It must be connected over Bluetooth.")
+        case .searching: ("Mouse not found", "Move the mouse, or turn it off and on. It must be an MX Master or M720, connected over Bluetooth.")
         case .noOptions: ("Logi Options+ is not running", "Open Logi Options+. The thumb button cannot be read without it.")
         case .bluetoothOff: ("Bluetooth is off", "Turn on Bluetooth to connect to the mouse.")
         case .noPermission: ("Bluetooth is not allowed", "Allow \(AppInfo.name) in System Settings > Privacy & Security > Bluetooth.")

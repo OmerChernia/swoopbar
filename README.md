@@ -8,7 +8,7 @@ Switch between full-screen Mac apps with one hand. Hold, slide, let go.
 
 *An animated demo with made-up apps, not a screen recording.*
 
-Hold the thumb button of an MX Master mouse, or slide three fingers sideways on the trackpad. A bar of your full-screen apps
+Hold the thumb button of an MX Master or M720 mouse, or slide three fingers sideways on the trackpad. A bar of your full-screen apps
 appears. Slide to the one you want and let go to land there.
 
 ![The bar, with Notes chosen](docs/strip.png)
@@ -40,7 +40,7 @@ when it comes from a browser, but not when it comes this way. So install it only
 
 ### Download it in the browser
 
-1. Get **Swoopbar-0.2.0.zip** from [Releases](https://github.com/OmerChernia/swoopbar/releases). Double-click it if your browser has not
+1. Get **Swoopbar-0.2.1.zip** from [Releases](https://github.com/OmerChernia/swoopbar/releases). Double-click it if your browser has not
    unpacked it, and drag Swoopbar to Applications.
 2. Open Swoopbar. macOS says that it could not check the app, and does not open it. Click **Done**, not Move to Trash.
 3. Within an hour, go to **System Settings > Privacy & Security**, scroll down to **Security**, and click **Open Anyway** next to the
@@ -94,18 +94,20 @@ The still images are drawn by `swift run RenderSamples`, with made-up windows.
 ## What you need
 
 - macOS 26 or later.
-- For the mouse: an MX Master connected over Bluetooth, and Logi Options+ running. A USB receiver does not work.
+- For the mouse: an MX Master or M720 Triathlon connected over Bluetooth, and Logi Options+ running. A USB receiver does not work.
+  The M720 was added in 0.2.1 and is not confirmed on a real one yet.
 - For the trackpad: nothing else.
 
 ### What was tried
 
-This is a young project, used on one Mac so far.
+This is a young project, used on two Macs so far. On the second one, installing and the trackpad worked; the rest of the table is
+about the first.
 
 | | Tried | Not tried |
 | --- | --- | --- |
 | macOS | 27.2 | 26, and 27 before 27.2 |
 | Mac | A MacBook Pro with M1 | Other Macs. Intel has not even been built |
-| Mouse | MX Master 3S over Bluetooth | Every other mouse |
+| Mouse | MX Master 3S over Bluetooth | Every other mouse, and the M720 with version 0.2.1 |
 | Trackpad | The built-in one | Magic Trackpad |
 | Displays | The built-in one with one external, each with its own Spaces | Three or more, one shared set of Spaces, unplugging while in use |
 
@@ -140,7 +142,7 @@ The second one is broad: macOS has no smaller permission for controlling windows
 - Pictures stay in memory and go away with the window. No sound, no video.
 - Window titles are shown in the overview, and never logged or saved.
 - It does not listen to the keyboard. Escape works only while the overview is open.
-- A log of at most 200 KB is kept in `~/Library/Logs/Swoopbar/swoopbar.log`. It holds times, app ids
+- A log of at most 200 KB is kept in `~/Library/Logs/Swoopbar/swoopbar.log`. It holds times, app ids, the mouse model
   and results, so it shows when you switched to which app. It never leaves your Mac by itself.
 
 ## Set up

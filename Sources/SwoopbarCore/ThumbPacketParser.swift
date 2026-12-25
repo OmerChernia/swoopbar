@@ -14,12 +14,17 @@ public enum InputEvent: Equatable {
 /// Decodes HID++ 2.0 packets from Logitech's BLE channel.
 /// Layout: [feature index][function << 4 | software id][data...], no report id or device index.
 public struct ThumbPacketParser {
-    public static let thumbControl = 0x00C3
-    /// Used only when the "00c3 01" packet that normally arms movement never comes.
+    /// The thumb button of an MX Master, and of the M720 ("multiplatform gesture button").
+    public static let thumbControls: Set<Int> = [0x00C3, 0x00D0]
+    /// Used only when the "control id, 01" packet that normally arms movement never comes.
     public static let armFallback: TimeInterval = 0.06
 
     public private(set) var featureIndex: UInt8?
-    public private(set) var isHeld = false
+    /// The button that started the hold.
+    public private(set) var heldThumb: Int?
+    public var isHeld: Bool { heldThumb != nil }
+    /// Other buttons that report like a thumb button: a hint for a mouse that is not supported yet. Only the first few.
+    public private(set) var unknownControls: [Int] = []
     private var armed = false
     private var pressedAt: TimeInterval = 0
     private var heldControls: [Int] = []
@@ -35,24 +40,25 @@ public struct ThumbPacketParser {
     }
 
     /// End the current hold but keep the learned feature index.
-    public mutating func endHold() { isHeld = false; armed = false; heldControls = [] }
+    public mutating func endHold() { heldThumb = nil; armed = false; heldControls = [] }
 
     public mutating func parse(_ b: [UInt8], at time: TimeInterval) -> [InputEvent] {
         guard b.count >= 6, b[1] & 0x0F == 0 else { return [] }   // software id 0 = event
         let function = b[1] >> 4
-        if !isHeld, function == 0, let ids = Self.controls(b), ids.contains(Self.thumbControl) {
-            featureIndex = b[0]
+        if !isHeld, function == 0, let ids = Self.controls(b) {
+            if ids.contains(where: Self.thumbControls.contains) { featureIndex = b[0] } else { note(ids, feature: b[0]) }
         }
         guard b[0] == featureIndex else { return [] }
 
         switch function {
         case 0:
             guard let ids = Self.controls(b) else { return [] }
-            let down = ids.contains(Self.thumbControl)
+            let thumb = heldThumb ?? ids.first(where: Self.thumbControls.contains)
+            let down = thumb.map(ids.contains) ?? false
             defer { heldControls = ids }
-            if down && !isHeld { begin(time); return [.press] }
+            if down && !isHeld { begin(thumb, time); return [.press] }
             // The same list twice means that the release between them was lost.
-            if down && isHeld && ids == heldControls { begin(time); return [.cancelled, .press] }
+            if down && isHeld && ids == heldControls { begin(thumb, time); return [.cancelled, .press] }
             if !down && isHeld { endHold(); return [.release] }
             return []
         case 1:
@@ -63,7 +69,7 @@ public struct ThumbPacketParser {
             }
             return [.move(dx: Self.int16(b, 2), dy: Self.int16(b, 4))]
         case 2:
-            guard isHeld, Self.uint16(b, 2) == Self.thumbControl else { return [] }
+            guard isHeld, Self.uint16(b, 2) == heldThumb else { return [] }
             if b[4] != 0 { armed = true; return [] }
             endHold()
             return [.release]
@@ -72,7 +78,13 @@ public struct ThumbPacketParser {
         }
     }
 
-    private mutating func begin(_ time: TimeInterval) { isHeld = true; armed = false; pressedAt = time }
+    private mutating func begin(_ thumb: Int?, _ time: TimeInterval) { heldThumb = thumb; armed = false; pressedAt = time }
+
+    /// The range keeps out most events of other features, which can have the same shape.
+    private mutating func note(_ ids: [Int], feature: UInt8) {
+        guard featureIndex == nil || featureIndex == feature else { return }
+        for id in ids where (0x50...0x1FF).contains(id) && !unknownControls.contains(id) && unknownControls.count < 3 { unknownControls.append(id) }
+    }
 
     /// Up to four control ids followed only by zeros; nil if the packet does not look like that.
     private static func controls(_ b: [UInt8]) -> [Int]? {

@@ -29,7 +29,7 @@ public struct WelcomeView: View {
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             heading("Choose how to hold it")
-            card("mouse", "computermouse", "MX Master thumb button", "Needs Bluetooth, to read the button. No commands are sent to the mouse.", on: model.mouseOn, button: "Use Mouse", model.onMouse) {
+            card("mouse", "computermouse", "MX Master or M720 thumb button", "Needs Bluetooth, to read the button. No commands are sent to the mouse.", on: model.mouseOn, button: "Use Mouse", model.onMouse) {
                 steps(["In Logi Options+, open your mouse and choose the thumb button.",
                        "Pick Gestures > Custom, and set the click and all four directions to Do Nothing.",
                        "Do the same for every app that has its own profile there, such as Chrome or Safari."])

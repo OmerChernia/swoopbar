@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UsesServices {
         jumper.wantsInstant = { [weak self] in self?.preferences.instantJump ?? false }
         log.write("started, instant=\(preferences.instantJump) allowed=\(InstantSpaces.isAllowed)")
         thumb.onState = { [weak self] in self?.showState(); self?.log.write("mouse \($0)") }
+        thumb.onNote = { [weak self] in self?.log.write("mouse: \($0)") }
         for source in [thumb, trackpad] as [InputSource] {
             source.onEvent = { [weak self, weak source] in if let source { self?.hold.handle($0, from: source) } }
         }

@@ -9,7 +9,69 @@ private func hex(_ s: String) -> [UInt8] {
     return b + [UInt8](repeating: 0, count: 18 - b.count)
 }
 
+@Suite struct ThumbMouseTests {
+    private typealias C = ThumbMouse.Candidate
+    @Test func knownMice() {
+        #expect(C(name: "MX Master 3S").model == .mxMaster && C(name: "M720 Triathlon").model == .m720)
+        #expect(C(name: "Desk", productID: 0xB015, isMouse: true).model == .m720)      // renamed by its owner
+        #expect(C(name: "Desk", productID: 0xB034, isMouse: true).model == .mxMaster)
+        #expect(C(name: "MX Master 2S", productID: 0xB019, isMouse: true).model == .mxMaster)
+    }
+    @Test func otherDevicesAreNeverChosen() {
+        let others = [C(name: "MX Keys", productID: 0xB35B, isMouse: false), C(name: "M720", productID: 0xB35B, isMouse: false),
+                      C(name: "MX Anywhere 3", productID: 0xB025, isMouse: true), C(name: "")]
+        #expect(others.allSatisfy { $0.model == nil } && ThumbMouse.choose(others) == nil && ThumbMouse.choose([]) == nil)
+        let c = ThumbMouse.choose(others + [C(name: "M720 Triathlon")])
+        #expect(c?.index == 4 && c?.model == .m720)
+    }
+    @Test func mxMasterGoesFirst() {
+        let c = ThumbMouse.choose([C(name: "M720 Triathlon"), C(name: "MX Master 3S")])
+        #expect(c?.index == 1 && c?.model == .mxMaster)
+    }
+}
+
 @Suite struct ParserTests {
+    @Test func m720StreamActsLikeAnMXMaster() {
+        func events(_ text: String) -> [InputEvent] {
+            var p = ThumbPacketParser(), all: [InputEvent] = []
+            for line in text.split(separator: "\n") {
+                let part = line.split(separator: " ", maxSplits: 1)
+                all += p.parse(hex(String(part[1])), at: TimeInterval(part[0])!)
+            }
+            return all
+        }
+        let m720 = packetStream.replacingOccurrences(of: "00 c3", with: "00 d0").split(separator: "\n")
+            .map { $0.replacingOccurrences(of: " 09", with: " 0b", range: $0.range(of: " 09")) }.joined(separator: "\n")
+        #expect(m720.contains("00 d0") && !m720.contains("c3"))
+        #expect(events(packetStream).contains(.press) && events(m720) == events(packetStream))
+    }
+    @Test func theButtonThatStartedTheHoldEndsIt() {
+        var p = ThumbPacketParser()
+        #expect(p.parse(hex("0b 00 00 d0"), at: 0) == [.press])
+        #expect(p.heldThumb == 0xD0)
+        #expect(p.parse(hex("0b 20 00 c3 01"), at: 0.01) == [])            // arms nothing: not this button
+        #expect(p.parse(hex("0b 10 00 05"), at: 0.02) == [])
+        #expect(p.parse(hex("0b 20 00 d0 01"), at: 0.03) == [])
+        #expect(p.parse(hex("0b 10 00 05 ff ff"), at: 0.04) == [.move(dx: 5, dy: -1)])
+        #expect(p.parse(hex("0b 00 00 d0 00 56"), at: 0.1) == [])          // the forward button goes down too
+        #expect(p.parse(hex("0b 20 00 56"), at: 0.15) == [])
+        #expect(p.parse(hex("0b 00 00 56"), at: 0.2) == [.release])
+        #expect(p.parse(hex("0b 00 00 00"), at: 0.3) == [])
+        #expect(p.parse(hex("0b 2d 00 d0"), at: 0.4) == [] && p.parse(hex("0b 00 00 d0 00 00 07"), at: 0.5) == [])
+    }
+    @Test func unknownButtonsAreNoted() {
+        var p = ThumbPacketParser()
+        #expect(p.parse(hex("0b 00 01 a0"), at: 0) == [] && p.parse(hex("0b 00 01 a0"), at: 1) == [])
+        #expect(p.unknownControls == [0x1A0])
+        _ = p.parse(hex("07 00 5a 04"), at: 2)                             // out of range: another feature
+        _ = p.parse(hex("0b 00 00 c3"), at: 3); _ = p.parse(hex("0b 00 00 00"), at: 3.1)
+        _ = p.parse(hex("08 00 00 9c"), at: 4)                             // the feature is known by now
+        #expect(p.unknownControls == [0x1A0])
+        for id in ["60", "61", "62"] { _ = p.parse(hex("0b 00 00 \(id)"), at: 5) }
+        #expect(p.unknownControls == [0x1A0, 0x60, 0x61])
+        p.reset()
+        #expect(p.unknownControls.isEmpty)
+    }
     @Test func realClickIgnoresStaleJump() {
         var p = ThumbPacketParser()
         #expect(p.parse(hex("09 20 00 50 01"), at: 0) == [])

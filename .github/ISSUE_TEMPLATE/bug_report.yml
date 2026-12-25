@@ -28,7 +28,7 @@ body:
     id: mouse
     attributes:
       label: Mouse model and Logi Options+ version, if you use a mouse
-      placeholder: MX Master 3S over Bluetooth, Logi Options+ 1.x
+      placeholder: MX Master 3S or M720 over Bluetooth, Logi Options+ 1.x
   - type: input
     id: macos
     attributes:

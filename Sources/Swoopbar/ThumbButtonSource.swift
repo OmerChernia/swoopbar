@@ -1,5 +1,6 @@
 import AppKit
 import CoreBluetooth
+import IOKit
 import SwoopbarCore
 
 /// Listens to Logitech's own BLE channel while Logi Options+ runs.
@@ -93,11 +94,43 @@ final class ThumbButtonSource: NSObject, CBCentralManagerDelegate, CBPeripheralD
     /// Only a mouse that macOS has already connected is used, so nothing wakes or grabs it.
     private func connect() {
         let found = central.retrieveConnectedPeripherals(withServices: [Self.service])
-        guard let p = found.first(where: { ($0.name ?? "").contains("MX Master") }) else { return }
+        let known = Self.bluetoothDevices()
+        let candidates = found.map { p in
+            let d = known[p.identifier.uuidString.uppercased()]
+            return ThumbMouse.Candidate(name: p.name ?? "", productID: d?.productID, isMouse: d?.isMouse)
+        }
+        guard let (i, model) = ThumbMouse.choose(candidates) else {
+            tell(candidates.isEmpty ? "no Logitech device over Bluetooth" : "no supported mouse, product ids " + candidates.map { $0.productID.map(Self.hex) ?? "?" }.sorted().joined(separator: " "))
+            return
+        }
+        tell("model \(model.rawValue), product id \(candidates[i].productID.map(Self.hex) ?? "?")")
+        let p = found[i]
+        toldButtons = []
         mouse = p
         attemptStarted = now
         p.delegate = self
         central.connect(p)
+    }
+
+    /// For the log: model and button numbers only, never the name that the owner gave the mouse. Each line once in a row.
+    var onNote: (String) -> Void = { _ in }
+    private var lastNote = "", toldButtons: Set<Int> = []
+    private func tell(_ note: String) { if note != lastNote { lastNote = note; onNote(note) } }
+    private static func hex(_ n: Int) -> String { String(format: "%04x", n) }
+
+    /// What macOS itself lists about Bluetooth devices, by the id that CoreBluetooth uses too. Nothing is asked of the devices.
+    private static func bluetoothDevices() -> [String: (productID: Int, isMouse: Bool)] {
+        var list: io_iterator_t = 0, found: [String: (productID: Int, isMouse: Bool)] = [:]
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOHIDDevice"), &list) == KERN_SUCCESS else { return [:] }
+        defer { IOObjectRelease(list) }
+        while case let device = IOIteratorNext(list), device != 0 {
+            defer { IOObjectRelease(device) }
+            func value(_ key: String) -> Any? { IORegistryEntryCreateCFProperty(device, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() }
+            guard let id = value("PhysicalDeviceUniqueID") as? String, let product = value("ProductID") as? Int, value("VendorID") as? Int == 0x046D else { continue }
+            let isMouse = value("PrimaryUsagePage") as? Int == 1 && value("PrimaryUsage") as? Int == 2
+            found[id.uppercased()] = (product, isMouse || found[id.uppercased()]?.isMouse == true)
+        }
+        return found
     }
 
     private func disconnect() {
@@ -148,5 +181,6 @@ final class ThumbButtonSource: NSObject, CBCentralManagerDelegate, CBPeripheralD
     func peripheral(_ p: CBPeripheral, didUpdateValueFor c: CBCharacteristic, error: Error?) {
         guard p === mouse, let v = c.value else { return }
         for e in parser.parse([UInt8](v), at: now) { onEvent(e) }
+        for id in parser.unknownControls where toldButtons.insert(id).inserted { onNote("unknown button \(Self.hex(id))") }
     }
 }

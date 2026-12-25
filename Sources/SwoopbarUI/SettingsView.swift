@@ -36,7 +36,7 @@ public struct SettingsView: View {
     public var body: some View {
         VStack(alignment: .leading, spacing: 22) {
             VStack(alignment: .leading, spacing: 8) {
-                Toggle("Use the MX Master thumb button", isOn: $model.usesMouse)
+                Toggle("Use the thumb button (MX Master or M720)", isOn: $model.usesMouse)
                 if model.usesMouse { speed($model.sensitivity) }
             }
             VStack(alignment: .leading, spacing: 8) {
