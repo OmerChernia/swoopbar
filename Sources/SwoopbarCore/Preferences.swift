@@ -33,15 +33,6 @@ public final class Preferences {
         get { store.object(forKey: "wasWelcomed") as? Bool ?? false }
         set { store.set(newValue, forKey: "wasWelcomed") }
     }
-    /// Takes over what was set before the app got its name, once and only into an empty store. True if there was anything.
-    public func adoptOldSettings(from old: KeyValueStore?) -> Bool {
-        guard let old, order == nil, old.object(forKey: "tileOrder") != nil else { return false }
-        for key in ["tileOrder", "tileColors", "tintStrength", "sensitivity", "instantJump", "showsPictures", "usesTrackpad", "trackpadSensitivity"] {
-            if let v = old.object(forKey: key) { store.set(v, forKey: key) }
-        }
-        usesMouse = true        // it was the only way then
-        return true
-    }
     /// Three fingers on the trackpad. Off until set up, because macOS may use them too.
     public var usesTrackpad: Bool {
         get { store.object(forKey: "usesTrackpad") as? Bool ?? false }

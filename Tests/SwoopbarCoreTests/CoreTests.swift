@@ -329,15 +329,9 @@ private final class MemoryStore: KeyValueStore {
         p.showsPictures = true
         #expect(Preferences(store: store).showsPictures)
     }
-    @Test func oldSettingsMoveOnce() {
-        let old = MemoryStore(), new = MemoryStore(), p = Preferences(store: new)
-        #expect(!p.usesMouse && !p.usesTrackpad && !p.wasWelcomed)
-        #expect(!p.adoptOldSettings(from: old) && !p.usesMouse)
-        old.set(["b", "desktop"], forKey: "tileOrder"); old.set(["b": "red"], forKey: "tileColors"); old.set(0.2, forKey: "tintStrength")
-        #expect(p.adoptOldSettings(from: old))
-        #expect(p.order == ["b", "desktop"] && p.color(for: "b") == .red && p.tintStrength == 0.2 && p.usesMouse)
-        old.set(["z"], forKey: "tileOrder")
-        #expect(!p.adoptOldSettings(from: old) && p.order == ["b", "desktop"])
+    @Test func nothingIsOnBeforeItIsChosen() {
+        let p = Preferences(store: MemoryStore())
+        #expect(!p.usesMouse && !p.usesTrackpad && !p.wasWelcomed && !p.showsPictures && p.order == nil)
     }
     @Test func strength() {
         #expect(TintStrength.opacity(0) == 0)
@@ -667,5 +661,45 @@ private final class MemoryStore: KeyValueStore {
     @Test func names() {
         #expect(DisplayNames.unique(["MAIN", "Built-in"]) == ["MAIN", "Built-in"])
         #expect(DisplayNames.unique(["MAIN", "Built-in", "MAIN"]) == ["MAIN (1)", "Built-in", "MAIN (2)"])
+    }
+}
+
+@Suite struct LogFileTests {
+    private func mode(_ u: URL) -> Int { (try? FileManager.default.attributesOfItem(atPath: u.path)[.posixPermissions] as? Int) ?? -1 }
+    private func text(_ u: URL) -> String { (try? String(contentsOf: u, encoding: .utf8)) ?? "" }
+    private func inTemporaryFolder(_ work: (URL, URL) throws -> Void) throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try work(folder, folder.appendingPathComponent("a.log"))
+    }
+    @Test func newFileIsPrivate() throws {
+        try inTemporaryFolder { folder, file in
+            let log = LogFile(file, limit: 1000)
+            log.append("one"); log.append("two")
+            #expect(text(file) == "one\ntwo\n")
+            #expect(mode(folder) == 0o700 && mode(file) == 0o600)
+        }
+    }
+    @Test func oldFileBecomesPrivateAndKeepsItsLines() throws {
+        try inTemporaryFolder { folder, file in
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+            FileManager.default.createFile(atPath: file.path, contents: Data("old\n".utf8), attributes: [.posixPermissions: 0o644])
+            LogFile(file, limit: 1000).append("new")
+            #expect(text(file) == "old\nnew\n")
+            #expect(mode(folder) == 0o700 && mode(file) == 0o600)
+        }
+    }
+    @Test func trimKeepsTheNewerLinesAndStaysPrivate() throws {
+        try inTemporaryFolder { _, file in
+            let log = LogFile(file, limit: 100)
+            for i in 10..<40 { log.append("line \(i)") }
+            let kept = text(file)
+            #expect(kept.utf8.count <= 100 && kept.hasPrefix("line ") && kept.hasSuffix("line 39\n"))
+            #expect(mode(file) == 0o600)
+            try FileManager.default.removeItem(at: file)
+            log.append("lost"); log.append("back")
+            #expect(text(file) == "back\n")
+            #expect(mode(file) == 0o600)
+        }
     }
 }

@@ -1,3 +1,4 @@
+#if DEBUG       // not in the app that build-app.sh makes: another program could start these with the app's permissions
 import AppKit
 import SwoopbarCore
 import SwoopbarUI
@@ -204,3 +205,4 @@ final class TestWindow: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     func windowShouldClose(_ sender: NSWindow) -> Bool { false }
 }
+#endif

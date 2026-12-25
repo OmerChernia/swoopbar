@@ -83,7 +83,8 @@ The second one is broad: macOS has no smaller permission for controlling windows
 - Pictures stay in memory and go away with the window. No sound, no video.
 - Window titles are shown in the overview, and never logged or saved.
 - It does not listen to the keyboard. Escape works only while the overview is open.
-- A log of at most 200 KB is kept in `~/Library/Logs/Swoopbar/swoopbar.log`. It holds app ids and results.
+- A log of at most 200 KB is kept in `~/Library/Logs/Swoopbar/swoopbar.log`. It holds times, app ids
+  and results, so it shows when you switched to which app. It never leaves your Mac by itself.
 
 ## Set up
 
@@ -122,9 +123,10 @@ Swoopbar relies on parts of macOS that Apple does not document, so a macOS updat
 - `WindowPictures` takes window pictures through SkyLight, and the desktop through ScreenCaptureKit.
 - `ThumbButtonSource` listens on Logitech's Bluetooth channel. It turns notifications on and sends the mouse no commands.
 
-`Swoopbar --window-test <file>` and `--jump-test <file>` try full screen, closing and jumps on windows of their own. They move
-the screen for up to a minute, and any input stops them. `--record-touches <file>` saves 75 seconds of trackpad touches for tuning,
-and `swift run ReplayTouches <file>` shows what the gesture code makes of them.
+Debug builds have a few test modes; the installed app does not. `swift run Swoopbar --window-test <file>` and `--jump-test <file>` try
+full screen, closing and jumps on windows of their own. They move the screen for up to a minute, any input stops them, and they need the
+control permission for your terminal. `--record-touches <file>` saves 75 seconds of trackpad touches for tuning, and
+`swift run ReplayTouches <file>` shows what the gesture code makes of them.
 
 ## Known limits
 
@@ -137,6 +139,10 @@ and `swift run ReplayTouches <file>` shows what the gesture code makes of them.
 
 Quit it from the menu bar and delete the app. Settings are in `~/Library/Preferences/io.github.omerchernia.swoopbar.plist`
 and the log in `~/Library/Logs/Swoopbar`. Its permissions can be removed in System Settings > Privacy & Security.
+
+## Security
+
+Found a security problem? Please report it privately, see [SECURITY.md](SECURITY.md).
 
 ## Contributing
 

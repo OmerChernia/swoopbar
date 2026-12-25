@@ -276,32 +276,16 @@ final class AppJumper {
 /// A small local file: ~/Library/Logs/Swoopbar/swoopbar.log.
 /// App ids and results only, never window titles.
 final class DiagnosticLog {
-    private static let limit = 200_000
     private let queue = DispatchQueue(label: "swoopbar.log", qos: .utility)
-    private let file: URL
+    private let file: LogFile
     init(name: String = "swoopbar") {
-        file = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Swoopbar/\(name).log")
+        file = LogFile(FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/Swoopbar/\(name).log"), limit: 200_000)
     }
     private let format: DateFormatter = { let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"; return f }()
 
     func write(_ message: String) {
         let date = Date()
-        queue.async { [self] in
-            let line = Data((format.string(from: date) + " " + message + "\n").utf8)
-            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            var data = (try? Data(contentsOf: file)) ?? Data()
-            if data.count + line.count > Self.limit {        // keep the newer half
-                data = data.suffix(Self.limit / 2)
-                if let cut = data.firstIndex(of: 10) { data = data.suffix(from: data.index(after: cut)) }
-                try? (data + line).write(to: file, options: .atomic)
-            } else if let h = try? FileHandle(forWritingTo: file) {
-                defer { try? h.close() }
-                _ = try? h.seekToEnd()
-                try? h.write(contentsOf: line)
-            } else {
-                try? line.write(to: file)
-            }
-        }
+        queue.async { [self] in file.append(format.string(from: date) + " " + message) }
     }
 }
 

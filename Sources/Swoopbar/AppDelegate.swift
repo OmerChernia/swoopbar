@@ -16,7 +16,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UsesServices {
 
     func applicationDidFinishLaunching(_ n: Notification) {
         let isNew = !preferences.wasWelcomed
-        if isNew, preferences.adoptOldSettings(from: UserDefaults(suiteName: "local.windowstrip")) { services.orders = DisplayOrders(saved: preferences.displayOrders, seed: preferences.order) }
         menu.onOverview = { [weak self] in self?.overview.open("menu") }
         menu.onSettings = { [weak self] in self?.settings.open() }
         menu.onWelcome = { [weak self] in self?.welcome.open() }

@@ -17,7 +17,8 @@ cp Assets/AppIcon.icns "$APP/Contents/Resources/"
 # Ad hoc signatures change with every build, and macOS then asks for the permissions again. To avoid that, put the name
 # or SHA-1 of a code signing certificate of your own in SIGN_ID, or in a file called .signing-id (not in git).
 ID=${SIGN_ID:-$(cat .signing-id 2>/dev/null || true)}
-codesign --force --timestamp=none --sign "${ID:--}" "$APP"
+# The hardened runtime keeps other programs from loading code into the app and using its permissions.
+codesign --force --options runtime --timestamp=none --sign "${ID:--}" "$APP"
 codesign --verify --strict "$APP"
 # Only one copy may stay, or macOS could open the wrong one at login.
 mkdir -p "$TO"
