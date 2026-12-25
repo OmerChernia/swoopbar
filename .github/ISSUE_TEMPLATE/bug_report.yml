@@ -1,0 +1,59 @@
+name: Bug report
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Issues are public. Please leave out window titles, screenshots of private windows and anything else you would not share.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to make it happen again
+    validations:
+      required: true
+  - type: dropdown
+    id: input
+    attributes:
+      label: Input
+      options: [Mouse thumb button, Trackpad, Both, Neither]
+    validations:
+      required: true
+  - type: input
+    id: mouse
+    attributes:
+      label: Mouse model and Logi Options+ version, if you use a mouse
+      placeholder: MX Master 3S over Bluetooth, Logi Options+ 1.x
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+      placeholder: "27.2"
+    validations:
+      required: true
+  - type: input
+    id: mac
+    attributes:
+      label: Mac and displays
+      placeholder: MacBook Pro M1, one external display
+    validations:
+      required: true
+  - type: checkboxes
+    id: permissions
+    attributes:
+      label: Permissions Swoopbar has
+      options:
+        - label: Bluetooth
+        - label: Device Control and Data Access (Accessibility)
+        - label: Screen & System Audio Recording
+  - type: textarea
+    id: log
+    attributes:
+      label: Log lines from that moment (optional)
+      description: From ~/Library/Logs/Swoopbar/swoopbar.log. It holds the ids of your apps, so read it first.
+      render: text

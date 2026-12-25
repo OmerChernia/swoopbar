@@ -1,0 +1,17 @@
+name: Tests
+# Started by hand only: in a private repository, macOS minutes count against the account.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: macos-26      # Apple silicon, with Xcode 26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: swift --version
+      - run: swift build
+      - run: scripts/test.sh

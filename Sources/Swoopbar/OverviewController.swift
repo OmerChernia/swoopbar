@@ -1,0 +1,304 @@
+import AppKit
+import SwiftUI
+import SwoopbarCore
+import SwoopbarUI
+
+/// The overview: what it lists, where a click goes, and full screen, close and minimise.
+final class OverviewController: UsesServices {
+    let services: Services
+    let overview = OverviewPanel()
+    private let raiser = WindowRaiser()
+    private var groupPIDs: [String: pid_t] = [:]
+    private var frontWindows: [String: Int] = [:]        // frontmost regular window of each app
+    private var overviewTimer: Timer?
+    private(set) var isLeaving = false      // a choice was made; the panel stays only until the new Space is there
+    private var trip = OverviewTrip()
+    private var display = ""                  // where it is open; "" when Spaces cannot be read
+    private var tripApp: NSRunningApplication?        // had the keyboard when the overview opened
+    /// Open, and nothing chosen yet.
+    var isUp: Bool { overview.isOpen && !isLeaving }
+
+    init(_ services: Services) {
+        self.services = services
+        overview.host.log = { [log = services.log] in log.write($0) }
+        connect()
+    }
+    func spaceChanged() { if !overview.model.isFrozen { overview.host.check("on a new Space") } }
+    func displaysChanged() { if overview.isOpen { close("displays changed") } }
+    func showPicture(_ p: NSImage?, of id: PictureKey) {
+        guard isUp else { return }
+        let m = overview.model
+        if id.display == display { if let i = m.tiles.firstIndex(where: { $0.id == id.app }) { m.tiles[i].picture = p } }
+        else if let d = m.others.firstIndex(where: { $0.id == id.display }), let i = m.others[d].tiles.firstIndex(where: { $0.id == id.app }) { m.others[d].tiles[i].picture = p }
+    }
+
+    private func connect() {
+        let m = overview.model
+        m.chosenColor = { [weak self] in self?.preferences.color(for: $0) }
+        m.onClose = { [weak self] in self?.close($0) }
+        m.onTile = { [weak self] id in self?.leave("tile \(id)") { self?.jumper.jump(to: id, on: self?.display, landed: $0) } }
+        m.onElsewhere = { [weak self] other, id, onDesktop in
+            guard let self, let screen = NSScreen.with(uuid: other) else { return }
+            self.leave("\(id) on display \(other.prefix(4))") { landed in
+                screen.takePointer()
+                // A moment, so that the Dock knows where the pointer is.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [jumper = self.jumper] in jumper.jump(to: id, on: other, onDesktop: onDesktop, landed: landed) }
+            }
+        }
+        m.onReorder = { [weak self] ids in
+            guard let self else { return }
+            self.services.reorder(ids, on: self.display)
+            let selected = m.tiles.indices.contains(m.current) ? m.tiles[m.current].id : nil
+            let byID = Dictionary(uniqueKeysWithValues: m.tiles.map { ($0.id, $0) })
+            m.tiles = ids.compactMap { byID[$0] }
+            m.current = m.tiles.firstIndex { $0.id == selected } ?? 0
+        }
+        m.onColor = { [weak self] id, color in
+            guard let self else { return }
+            self.preferences.setColor(color, for: id)
+            let tint = color?.rgb ?? self.catalog.automaticColor(id)
+            if let i = m.tiles.firstIndex(where: { $0.id == id }) { m.tiles[i].tint = tint }
+            for d in m.others.indices { if let i = m.others[d].tiles.firstIndex(where: { $0.id == id }) { m.others[d].tiles[i].tint = tint } }
+        }
+        m.onGroup = { [weak self] id in self?.selectGroup(id) }
+        m.onActivateGroup = { [weak self] id in self?.leave("app \(id)") { self?.jumper.jump(to: id, on: self?.display, onDesktop: true, landed: $0) } }
+        m.onWindow = { [weak self] window in
+            guard let self, let id = m.expandedGroup, let pid = self.groupPIDs[id] else { return }
+            guard let element = self.raiser.element(window) else { return }
+            self.leave("window of \(id)") { self.jumper.jump(to: id, on: self.display, onDesktop: true, raise: { [weak self] in self?.raiser.raise(element, pid: pid) }, landed: $0) }
+        }
+        m.onFullScreen = { [weak self] id, window, gap in self?.makeFullScreen(id, window: window, gap: gap) }
+        m.onLower = { [weak self] id in self?.act(.leaveFullScreen, on: .tile(id)) }
+        m.onAction = { [weak self] a, t in self?.act(a == .close ? .close : .minimize, on: t) }
+        m.onAskPermission = { [weak self] in self?.close("permission"); WindowRaiser.askPermission() }
+    }
+
+    func open(_ reason: String) {
+        guard let screen = NSScreen.underCursor else { log.write("no screen for the overview"); return }
+        let m = overview.model
+        let s = spaces.snapshot(screen: screen)
+        display = s.display
+        if !s.others.isEmpty { log.write("overview on display \(display.prefix(4)) of \(s.all.count)") }
+        trip.open(at: s.current?.id)
+        tripApp = NSWorkspace.shared.frontmostApplication
+        fill(screen)
+        m.tintOpacity = services.tintOpacity
+        m.paletteTile = nil; m.expandedGroup = nil; m.windowList = .loading
+        isLeaving = false
+        overview.show(on: screen, reason: reason)
+        services.refreshPictures(s)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            if InstantSpaces.missionControlIsOpen { self?.log.write("Mission Control opened together with the overview, front was \(self?.tripApp?.bundleIdentifier ?? "-")") }
+        }
+        overviewTimer?.invalidate()
+        let timer = Timer(timeInterval: 0.4, repeats: true) { [weak self] _ in
+            guard let self, self.overview.isOpen, !m.isFrozen else { return }
+            self.fill(screen)
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        overviewTimer = timer
+    }
+    /// What is open right now. Sets only what changed, so that nothing is drawn again for no reason.
+    private func fill(_ screen: NSScreen) {
+        let t = services.currentTiles(screen: screen), m = overview.model
+        let windows = spaces.desktopWindows(t.snapshot), groups = WindowGroup.group(windows)
+        groupPIDs = Dictionary(uniqueKeysWithValues: groups.map { ($0.id, $0.pid) })
+        frontWindows = Dictionary(windows.filter(\.isVisible).map { ($0.bundleID, $0.id) } + windows.map { ($0.bundleID, $0.id) }) { first, _ in first }
+        let tiles = services.models(t.tiles, on: display)
+        let boxes = boxes(groups)
+        fillOthers(t.snapshot)
+        if m.tiles != tiles { m.tiles = tiles }
+        if m.current != t.start { m.current = t.start }
+        guard m.groups != boxes else { return }
+        let count = m.groups.first { $0.id == m.expandedGroup }?.count
+        m.groups = boxes
+        guard let id = m.expandedGroup else { return }
+        if let now = boxes.first(where: { $0.id == id }) {
+            if now.count != count, case .items = m.windowList { loadWindows(of: id) }
+        } else { m.expandedGroup = nil }
+    }
+    private func boxes(_ groups: [SwoopbarCore.WindowGroup]) -> [GroupModel] {
+        groups.map { GroupModel(id: $0.id, name: catalog.name($0.id), icon: catalog.icon($0.id), count: $0.count, isDimmed: $0.visibleCount == 0) }
+    }
+    /// The displays without the pointer, from left to right. None when all displays share their Spaces.
+    private func fillOthers(_ s: SpaceReader.Snapshot) {
+        let m = overview.model
+        let screens = NSScreen.screens.sorted { $0.frame.minX < $1.frame.minX }.filter { d in s.all.contains { $0.display == d.uuid } }
+        guard screens.count > 1 else {
+            if m.displayName != nil { m.displayName = nil }
+            if !m.others.isEmpty { m.others = [] }
+            return
+        }
+        let names = DisplayNames.unique(screens.map(\.localizedName))
+        var mine: String?, others: [DisplayModel] = []
+        for (screen, name) in zip(screens, names) {
+            guard let id = screen.uuid else { continue }
+            if id == s.display { mine = name; continue }
+            let t = services.currentTiles(display: id)
+            others.append(DisplayModel(id: id, name: name, tiles: services.models(t.tiles, on: id), current: t.start,
+                                       groups: boxes(WindowGroup.group(spaces.desktopWindows(t.snapshot)))))
+        }
+        if m.displayName != mine { m.displayName = mine }
+        if m.others != others { m.others = others }
+    }
+    func leave(_ reason: String, _ jump: (@escaping () -> Void) -> Void) {
+        guard !isLeaving else { return }
+        isLeaving = true
+        overviewTimer?.invalidate(); overviewTimer = nil
+        maker.cancel()
+        raiser.forget()
+        _ = trip.close(cancelled: false)
+        services.cover(with: overview.host, hide: { [weak self] in self?.overview.hide(reason); self?.isLeaving = false }, jump)
+    }
+    func close(_ reason: String) {
+        isLeaving = false
+        overviewTimer?.invalidate(); overviewTimer = nil
+        maker.cancel()
+        overview.hide(reason)
+        raiser.forget()
+        // Without a choice, back to where the overview was opened.
+        let cancelled = ["escape", "click outside", "thumb click"].contains(reason)
+        guard let home = trip.close(cancelled: cancelled) else { return }
+        let app = tripApp
+        jumper.visit(home, on: display) { arrived in if arrived { app?.activate(options: []) } }
+    }
+
+    private func selectGroup(_ id: String) {
+        let m = overview.model
+        guard let g = m.groups.first(where: { $0.id == id }) else { return }
+        if m.expandedGroup == id { m.expandedGroup = nil; return }
+        if g.count == 1 { leave("app \(id)") { [jumper, display] in jumper.jump(to: id, on: display, onDesktop: true, landed: $0) }; return }      // needs no permission
+        if !WindowRaiser.isTrusted {
+            m.windowList = .needsPermission
+            m.expandedGroup = id
+            return
+        }
+        m.windowList = .loading
+        m.expandedGroup = id
+        loadWindows(of: id)
+    }
+    private func loadWindows(of id: String) {
+        guard let pid = groupPIDs[id] else { return }
+        let m = overview.model
+        let current = spaces.snapshot(display: display).current?.id
+        if let space = OverviewTrip.detour(current: current, windowSpace: frontWindows[id].flatMap(spaces.space(ofWindow:))), preferences.instantJump, InstantSpaces.isAllowed {
+            m.isTravelling = true
+            trip.travelled()
+            jumper.visit(space, on: display) { [weak self] _ in
+                guard let self, self.overview.isOpen else { return }
+                self.readWindows(of: id, pid: pid)
+                // macOS gives the keyboard to an app of the new Space; that must not close the overview.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                    guard let self, self.overview.isOpen else { return }
+                    self.overview.takeKeyboard()
+                    m.isTravelling = false
+                }
+            }
+            return
+        }
+        readWindows(of: id, pid: pid)
+    }
+    private func readWindows(of id: String, pid: pid_t) {
+        let m = overview.model
+        raiser.windows(pid: pid) { [weak self] items in
+            guard let self, self.overview.isOpen, m.expandedGroup == id else { return }
+            m.windowList = .items(items)
+        }
+    }
+
+    /// Dropped from below on the top row. The order is saved only once the window really is full screen.
+    private func makeFullScreen(_ id: String, window: Int?, gap: Int) {
+        let m = overview.model
+        guard WindowRaiser.isTrusted else {
+            m.carryBack(.init("Opening a window in full screen needs \(Permission.control).", offersPermission: true))
+            return
+        }
+        guard let pid = groupPIDs[id], !maker.isRunning else { m.carryBack(); return }
+        let element = window.flatMap(raiser.element)
+        if window != nil, element == nil { m.carryBack(); return }
+        let target = FullScreenMaker.Target(pid: pid, window: window == nil ? frontWindows[id] : nil, element: element)
+        let wanted = TileOrder.inserting(id, at: gap, into: m.tiles.map(\.id))
+        jumper.cancelPending()
+        Task { @MainActor in
+            let began = now
+            let outcome = await maker.make(target)
+            log.write("full screen \(id): \(outcome) ms=\(Int((now - began) * 1000))")
+            if case .done(let space) = outcome {
+                services.reorder(wanted, on: display)
+                if maker.isCancelled { return }
+                // The overview covers macOS's own animation and goes away once the new Space is there.
+                await maker.finish(on: space, pid: pid)
+                if maker.isCancelled { return }
+                overview.hide("full screen made"); overviewTimer?.invalidate(); overviewTimer = nil; raiser.forget()
+                return
+            }
+            guard overview.isOpen, m.isBusy else { return }
+            switch outcome {
+            case .cannot: m.carryBack(.init("This window has no full screen."))
+            case .failed: m.carryBack(.init("Full screen did not work. You can try again."))
+            default: m.carryBack()
+            }
+            overview.takeKeyboard()
+        }
+    }
+
+    /// Close, minimise or leave full screen, for one window. The overview stays open and shows the result.
+    private func act(_ action: FullScreenMaker.Action, on t: OverviewModel.Target) {
+        let m = overview.model
+        guard WindowRaiser.isTrusted else {
+            m.carryBack(.init("This needs \(Permission.control).", offersPermission: true))
+            return
+        }
+        guard !maker.isRunning, !isLeaving, let screen = NSScreen.with(uuid: display) ?? .underCursor else { return }
+        let id: String, target: FullScreenMaker.Target
+        switch t {
+        case .elsewhere: return
+        case .tile(let app):
+            let s = spaces.snapshot(screen: screen), all = s.fullScreenWindows(of: app)
+            guard let w = all.first(where: { $0.space == s.current?.id }) ?? all.first else { return }
+            id = app
+            target = .init(pid: w.window.pid, window: w.window.id, element: nil, fullScreenSpace: w.space)
+        case .group(let app):
+            guard let g = m.groups.first(where: { $0.id == app }), let pid = groupPIDs[app], let window = frontWindows[app] else { return }
+            if g.count > 1 { if m.expandedGroup != app { selectGroup(app) }; return }       // which one? show the list
+            id = app
+            target = .init(pid: pid, window: window, element: nil)
+        case .window(let i):
+            guard let app = m.expandedGroup, let pid = groupPIDs[app], let element = raiser.element(i) else { return }
+            id = app
+            target = .init(pid: pid, window: nil, element: element)
+        }
+        var shown = t
+        if action == .leaveFullScreen, let tile = m.tiles.first(where: { $0.id == id }) { m.lower(tile); shown = .group(id) }
+        m.working = shown; m.isTravelling = true
+        overview.host.watch("\(action)", limit: 4)
+        if target.element == nil { trip.travelled() }
+        jumper.cancelPending()
+        Task { @MainActor in
+            let began = now
+            let outcome = await maker.perform(action, target)
+            log.write("\(action) \(id): \(outcome) ms=\(Int((now - began) * 1000))\(maker.stages)")
+            guard overview.isOpen, m.working == shown else { return }
+            if outcome == .needsAnswer {        // unsaved changes, most likely: the app's own question must be seen
+                close("the app asks")
+                if let app = NSRunningApplication(processIdentifier: target.pid) { app.activate(options: []) }
+                return
+            }
+            m.finishWorking()
+            withAnimation(.snappy(duration: 0.18)) { fill(screen) }
+            if case .window = t, m.expandedGroup == id { loadWindows(of: id) }
+            switch (outcome, action) {
+            case (.cannot, .close): m.carryBack(.init("This window cannot be closed from here."))
+            case (.cannot, .minimize): m.carryBack(.init("This window cannot be minimised."))
+            case (.cannot, _): m.carryBack(.init("This window cannot leave full screen."))
+            case (.failed, _): m.carryBack(.init("That did not work. You can try again."))
+            default: break
+            }
+            // macOS gives the keyboard to another app now; that must not close the overview.
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard overview.isOpen, m.working == nil else { return }
+            overview.takeKeyboard()
+            m.isTravelling = false
+        }
+    }
+}
