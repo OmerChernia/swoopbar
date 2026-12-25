@@ -15,17 +15,50 @@ appears. Slide to the one you want and let go to land there.
 
 ## Install
 
-There is no download yet. You build the app on your own Mac with five commands in Terminal. You do not need to know Swift.
+You need an Apple silicon Mac (M1 or newer) with macOS 26 or later. Paste this into Terminal:
 
-**1. Check your Mac.** You need macOS 26 or later, and an Apple silicon Mac (M1 or newer). Intel has not been tried.
+```sh
+curl -fsSL https://raw.githubusercontent.com/OmerChernia/swoopbar/main/scripts/install.sh | bash
+```
 
-**2. Install Apple's command line tools.** Skip this if you already have them or Xcode. A window opens; wait until it is done.
+It downloads Swoopbar, checks the file, puts it in Applications and opens it. It asks for no password.
+You can [read the script](scripts/install.sh) first.
+
+**Apple has not checked this app.** That needs a paid developer account, which this project does not have. macOS warns about such an app
+when it comes from a browser, but not when it comes this way. So install it only if you trust this project, or
+[build it yourself](#build-it-yourself).
+
+### First steps
+
+1. **Choose mouse or trackpad.** A welcome window opens and explains each [permission](#permissions) before you allow it.
+2. **Free the gesture.** Your Mac or Logi Options+ may already use it. See [Set up](#set-up): it is one setting for the trackpad,
+   and a few for the mouse.
+3. **Try it.** Open two or more apps in full screen, and slide three fingers sideways or hold the thumb button.
+
+**To update,** quit Swoopbar from the menu bar and run the same command again. macOS should keep the permissions.
+**To remove it,** see [Remove it](#remove-it).
+
+### Download it in the browser
+
+1. Get **Swoopbar-0.2.0.zip** from [Releases](https://github.com/OmerChernia/swoopbar/releases). Double-click it if your browser has not
+   unpacked it, and drag Swoopbar to Applications.
+2. Open Swoopbar. macOS says that it could not check the app, and does not open it. Click **Done**, not Move to Trash.
+3. Within an hour, go to **System Settings > Privacy & Security**, scroll down to **Security**, and click **Open Anyway** next to the
+   message about Swoopbar. Confirm with your login password. Expect this for each version you download.
+
+Apple describes these steps, and the risk, in
+[Open a Mac app from an unknown developer](https://support.apple.com/guide/mac-help/mh40616/mac).
+
+### Build it yourself
+
+You do not need to know Swift. First install Apple's command line tools, unless you have them or Xcode. A window opens; wait until it
+is done.
 
 ```sh
 xcode-select --install
 ```
 
-**3. Download, build and open Swoopbar.** Paste these into Terminal:
+Then download, build and open Swoopbar:
 
 ```sh
 git clone https://github.com/OmerChernia/swoopbar.git
@@ -34,25 +67,10 @@ scripts/build-app.sh
 open /Applications/Swoopbar.app
 ```
 
-**4. Choose mouse or trackpad.** A welcome window opens and explains each [permission](#permissions) before you allow it.
-
-**5. Free the gesture.** Your Mac or Logi Options+ may already use it. See [Set up](#set-up): it is one setting for the trackpad,
-and a few for the mouse.
-
-Then open two or more apps in full screen, and slide three fingers sideways or hold the thumb button.
-
 If the build says that it needs a newer Swift, install the latest Command Line Tools in System Settings > General > Software Update.
 
-**To update,** quit Swoopbar from the menu bar, then run this in the `swoopbar` folder. macOS asks for the permissions again,
-unless you [sign the app yourself](#build).
-
-```sh
-git pull
-scripts/build-app.sh
-open /Applications/Swoopbar.app
-```
-
-**To remove it,** see [Remove it](#remove-it).
+To update, quit Swoopbar, run `git pull` in the `swoopbar` folder, and then the last two commands again. macOS asks for the permissions
+again, unless you [sign the app yourself](#build).
 
 ## What it does
 
@@ -149,7 +167,8 @@ swift run OverviewCheck         # checks clicks and drags in the overview
 Builds are signed ad hoc by default, so macOS asks for the permissions again after each build. To keep them, put the name or
 SHA-1 of a code signing certificate of your own in `SIGN_ID`, or in a file called `.signing-id`.
 
-There is no notarized build, so macOS has no word from Apple that this app was checked. Read the code, or build only what you trust.
+`scripts/make-release.sh` builds the ZIP for a release. There is no notarized build, so macOS has no word from Apple that this app was
+checked.
 
 ## How it works, and what may break
 
