@@ -46,15 +46,15 @@ public struct ThumbPacketParser {
         guard b.count >= 6, b[1] & 0x0F == 0 else { return [] }   // software id 0 = event
         let function = b[1] >> 4
         if !isHeld, function == 0, let ids = Self.controls(b) {
-            if ids.contains(where: Self.thumbControls.contains) { featureIndex = b[0] } else { note(ids, feature: b[0]) }
+            if ids.contains(where: { Self.thumbControls.contains($0) }) { featureIndex = b[0] } else { note(ids, feature: b[0]) }
         }
         guard b[0] == featureIndex else { return [] }
 
         switch function {
         case 0:
             guard let ids = Self.controls(b) else { return [] }
-            let thumb = heldThumb ?? ids.first(where: Self.thumbControls.contains)
-            let down = thumb.map(ids.contains) ?? false
+            let thumb = heldThumb ?? ids.first(where: { Self.thumbControls.contains($0) })
+            let down = thumb.map { ids.contains($0) } ?? false
             defer { heldControls = ids }
             if down && !isHeld { begin(thumb, time); return [.press] }
             // The same list twice means that the release between them was lost.

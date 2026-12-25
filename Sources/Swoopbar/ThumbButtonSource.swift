@@ -105,7 +105,7 @@ final class ThumbButtonSource: NSObject, CBCentralManagerDelegate, CBPeripheralD
         }
         tell("model \(model.rawValue), product id \(candidates[i].productID.map(Self.hex) ?? "?")")
         let p = found[i]
-        toldButtons = []
+        toldButtons = []; toldSteps = []; pressedAt = nil
         mouse = p
         attemptStarted = now
         p.delegate = self
@@ -116,6 +116,21 @@ final class ThumbButtonSource: NSObject, CBCentralManagerDelegate, CBPeripheralD
     var onNote: (String) -> Void = { _ in }
     private var lastNote = "", toldButtons: Set<Int> = []
     private func tell(_ note: String) { if note != lastNote { lastNote = note; onNote(note) } }
+    /// How far a connection got, each step once per connection. Never what a packet holds.
+    private var toldSteps: Set<String> = [], pressedAt: TimeInterval?, moved = false
+    private func step(_ s: String) { if toldSteps.insert(s).inserted { onNote(s) } }
+    private func follow(_ e: InputEvent) {
+        switch e {
+        case .press:
+            pressedAt = now; moved = false
+            step("thumb button \(parser.heldThumb.map(Self.hex) ?? "?") works")
+        case .move: moved = true
+        case .release:
+            if let pressedAt, moved || now - pressedAt > 0.5 { step(moved ? "movement during a hold: yes" : "movement during a hold: none") }
+            pressedAt = nil
+        case .cancelled, .tap: pressedAt = nil
+        }
+    }
     private static func hex(_ n: Int) -> String { String(format: "%04x", n) }
 
     /// What macOS itself lists about Bluetooth devices, by the id that CoreBluetooth uses too. Nothing is asked of the devices.
@@ -127,7 +142,10 @@ final class ThumbButtonSource: NSObject, CBCentralManagerDelegate, CBPeripheralD
             defer { IOObjectRelease(device) }
             func value(_ key: String) -> Any? { IORegistryEntryCreateCFProperty(device, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() }
             guard let id = value("PhysicalDeviceUniqueID") as? String, let product = value("ProductID") as? Int, value("VendorID") as? Int == 0x046D else { continue }
+            // A mouse with extra buttons may list a keyboard first.
+            let usages = value("DeviceUsagePairs") as? [[String: Any]] ?? []
             let isMouse = value("PrimaryUsagePage") as? Int == 1 && value("PrimaryUsage") as? Int == 2
+                || usages.contains { $0["DeviceUsagePage"] as? Int == 1 && $0["DeviceUsage"] as? Int == 2 }
             found[id.uppercased()] = (product, isMouse || found[id.uppercased()]?.isMouse == true)
         }
         return found
@@ -165,22 +183,27 @@ final class ThumbButtonSource: NSObject, CBCentralManagerDelegate, CBPeripheralD
         updateState()
     }
     func peripheral(_ p: CBPeripheral, didDiscoverServices error: Error?) {
-        guard p === mouse, let s = p.services?.first(where: { $0.uuid == Self.service }) else { return }
+        guard p === mouse else { return }
+        guard let s = p.services?.first(where: { $0.uuid == Self.service }) else { step("service missing"); return }
+        step("service found")
         p.discoverCharacteristics([Self.characteristic], for: s)
     }
     func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor s: CBService, error: Error?) {
-        guard p === mouse, let c = s.characteristics?.first(where: { $0.properties.contains(.notify) }) else { return }
+        guard p === mouse else { return }
+        guard let c = s.characteristics?.first(where: { $0.properties.contains(.notify) }) else { step("no notifications offered"); return }
         p.setNotifyValue(true, for: c)
     }
     func peripheral(_ p: CBPeripheral, didUpdateNotificationStateFor c: CBCharacteristic, error: Error?) {
         guard p === mouse else { return }
         subscribed = c.isNotifying
+        step(subscribed ? "notifications on" : "notifications refused")
         if !subscribed { cancelHold() }
         updateState()
     }
     func peripheral(_ p: CBPeripheral, didUpdateValueFor c: CBCharacteristic, error: Error?) {
         guard p === mouse, let v = c.value else { return }
-        for e in parser.parse([UInt8](v), at: now) { onEvent(e) }
+        step("first data arrived")
+        for e in parser.parse([UInt8](v), at: now) { follow(e); onEvent(e) }
         for id in parser.unknownControls where toldButtons.insert(id).inserted { onNote("unknown button \(Self.hex(id))") }
     }
 }

@@ -17,6 +17,11 @@ private func hex(_ s: String) -> [UInt8] {
         #expect(C(name: "Desk", productID: 0xB034, isMouse: true).model == .mxMaster)
         #expect(C(name: "MX Master 2S", productID: 0xB019, isMouse: true).model == .mxMaster)
     }
+    @Test func aKnownIDIsEnough() {
+        #expect(C(name: "M720 Triathlon", productID: 0xB015, isMouse: false).model == .m720)      // lists a keyboard first
+        #expect(C(name: "Desk", productID: 0xB034, isMouse: false).model == .mxMaster)
+        #expect(C(name: "M720", productID: 0xB35B, isMouse: false).model == nil && C(name: "MX Master", isMouse: false).model == nil)
+    }
     @Test func otherDevicesAreNeverChosen() {
         let others = [C(name: "MX Keys", productID: 0xB35B, isMouse: false), C(name: "M720", productID: 0xB35B, isMouse: false),
                       C(name: "MX Anywhere 3", productID: 0xB025, isMouse: true), C(name: "")]
