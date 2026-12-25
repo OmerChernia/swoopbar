@@ -13,7 +13,46 @@ appears. Slide to the one you want and let go to land there.
 
 ![The bar, with Notes chosen](docs/strip.png)
 
-It is built from source: there is no download, and it is not notarized by Apple.
+## Install
+
+There is no download yet. You build the app on your own Mac with five commands in Terminal. You do not need to know Swift.
+
+**1. Check your Mac.** You need macOS 26 or later, and an Apple silicon Mac (M1 or newer). Intel has not been tried.
+
+**2. Install Apple's command line tools.** Skip this if you already have them or Xcode. A window opens; wait until it is done.
+
+```sh
+xcode-select --install
+```
+
+**3. Download, build and open Swoopbar.** Paste these into Terminal:
+
+```sh
+git clone https://github.com/OmerChernia/swoopbar.git
+cd swoopbar
+scripts/build-app.sh
+open /Applications/Swoopbar.app
+```
+
+**4. Choose mouse or trackpad.** A welcome window opens and explains each [permission](#permissions) before you allow it.
+
+**5. Free the gesture.** Your Mac or Logi Options+ may already use it. See [Set up](#set-up): it is one setting for the trackpad,
+and a few for the mouse.
+
+Then open two or more apps in full screen, and slide three fingers sideways or hold the thumb button.
+
+If the build says that it needs a newer Swift, install the latest Command Line Tools in System Settings > General > Software Update.
+
+**To update,** quit Swoopbar from the menu bar, then run this in the `swoopbar` folder. macOS asks for the permissions again,
+unless you [sign the app yourself](#build).
+
+```sh
+git pull
+scripts/build-app.sh
+open /Applications/Swoopbar.app
+```
+
+**To remove it,** see [Remove it](#remove-it).
 
 ## What it does
 
