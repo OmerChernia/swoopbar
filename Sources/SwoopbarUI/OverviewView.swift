@@ -239,7 +239,7 @@ public struct OverviewView: View {
             }
                 .frame(height: 16)
         } else {
-            Text("Drag sideways to reorder, up for full screen, down to leave it. Right-click to change the colour.")
+            Text("Drag sideways to reorder, up for full screen, down to leave it. For two apps side by side, point at the green button of a window on the desktop. Right-click to change the colour.")
                 .font(.system(size: 13)).foregroundStyle(.white.opacity(0.65)).frame(height: 16)
         }
     }
