@@ -103,12 +103,59 @@ wheel(inPair(-30)); wheel(inPair(30)); expect("wheel click closes the half under
 move(inPair(0)); spin(0.2); click(inPair(-60, 60)); move(inPair(0)); spin(0.2); click(inPair(18, 60))
 expect("red button on each half", got == ["close part(tile: \"\(pairID)\", app: \"x\")", "close part(tile: \"\(pairID)\", app: \"c\")"])
 move(inPair(0)); spin(0.2); click(inPair(44, 60)); expect("yellow button of the right half", got == ["minimize part(tile: \"\(pairID)\", app: \"c\")"])
+m.onSplit = { got.append("split " + $0) }
+m.offersJoining = true
+move(inPair(0)); spin(0.2); click(inPair(0, -58)); expect("the button at the bottom splits a pair", got == ["split \(pairID)"])
 m.lower(m.tiles[2]); expect("a pair comes down as two apps", m.tiles.map(\.id) == ["a", "b", "d"] && m.groups.prefix(2).map(\.id) == ["x", "c"] && m.isFrozen)
 m.finishWorking(); m.tiles = four; m.groups = below4; spin(0.3)
 m.tiles[0] = TileModel(id: AppID.desktop, name: "Desktop", icon: icon, tint: RGB(0.5, 0.5, 0.5)); spin(0.2)
 move(tile(0)); spin(0.2); wheel(tile(0)); send(.leftMouseDown, tile(0)); send(.leftMouseDragged, below); send(.leftMouseUp, below)
 expect("the desktop cannot be closed or lowered", got.isEmpty)
 m.tiles[0] = TileModel(id: "a", name: "a", icon: icon, tint: RGB(0.5, 0.5, 0.5)); spin(0.3)
+// The middle of another tile joins, its edges and the gaps change the order.
+let sides: [String: PairSide] = ["b": .right, "c": .left, "d": .right]
+m.joinSides = { id in got.append("sides " + id); return sides.filter { $0.key != id } }
+m.onJoin = { got.append("join \($0) \($1)") }
+func over(_ i: Int, _ x: CGFloat) -> NSPoint { NSPoint(x: tile(i).x + x, y: tile(i).y) }
+func shot(_ name: String) {
+    let v = window.contentView!, rep = v.bitmapImageRepForCachingDisplay(in: v.bounds)!
+    v.cacheDisplay(in: v.bounds, to: rep)
+    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "build/samples/\(name).png"))
+}
+/// The colour in the middle of a place of the row: is a tile there, and is it lit?
+func pixel(_ p: NSPoint) -> NSColor {
+    let v = window.contentView!, rep = v.bitmapImageRepForCachingDisplay(in: v.bounds)!
+    v.cacheDisplay(in: v.bounds, to: rep)
+    let k = CGFloat(rep.pixelsWide) / v.bounds.width
+    return rep.colorAt(x: Int(p.x * k), y: Int((v.bounds.height - p.y) * k))!
+}
+let still = NSPoint(x: tile(2).x + 60, y: tile(2).y + 60), atRest = pixel(still)
+send(.leftMouseDown, tile(0)); send(.leftMouseDragged, over(1, 60)); send(.leftMouseDragged, over(2, -58)); spin(0.3)
+expect("asked once for the drag, and nothing is lit at the edge", got == ["sides a"] && m.join == nil)
+expect("the tile ahead has not moved away", pixel(still) == atRest)
+send(.leftMouseDragged, over(2, -40)); spin(0.12); expect("its middle lights up quickly, on the half macOS gives", m.join?.tile == "c" && m.join?.side == .left)
+send(.leftMouseDragged, over(2, 40)); spin(0.3); expect("also on its other half, still the same one", m.join?.tile == "c" && m.join?.side == .left)
+shot("overview-join-real")
+send(.leftMouseUp, over(2, 40)); spin(0.3)
+expect("dropping there joins and keeps the order", got == ["join a c"] && m.join == nil && !m.isFrozen && m.tiles.map(\.id) == ["a", "b", "c", "d"])
+send(.leftMouseDown, tile(0)); send(.leftMouseDragged, over(1, 40)); spin(0.2); send(.leftMouseDragged, over(1, 70)); expect("the far edge puts it out", m.join == nil)
+spin(0.3); shot("overview-drag-between"); got = []
+send(.leftMouseUp, over(1, 70)); spin(0.2); expect("a drop there reorders", got == ["order bacd"])
+send(.leftMouseDown, tile(0)); send(.leftMouseDragged, over(2, 10)); send(.leftMouseUp, over(2, 10)); expect("a quick drop on a tile reorders as before", got == ["sides a", "order bcad"])
+send(.leftMouseDown, tile(3)); send(.leftMouseDragged, over(2, -10)); send(.leftMouseUp, over(2, -10)); expect("and to the left", got == ["sides d", "order abdc"])
+send(.leftMouseDown, tile(0)); send(.leftMouseDragged, tile(1)); spin(0.2); send(.leftMouseDragged, below); expect("going down puts it out", m.join == nil)
+send(.leftMouseUp, below); expect("and still leaves full screen", got == ["lower a"]); spin(0.3)
+m.joinSides = { _ in [:] }
+send(.leftMouseDown, tile(0)); send(.leftMouseDragged, tile(2)); spin(0.3); expect("where nothing can be joined, nothing lights up", m.join == nil)
+send(.leftMouseUp, tile(2)); spin(0.3); expect("and it reorders", got == ["order bcad"])
+let quietBack = NSPoint(x: 100, y: 500), backAtRest = pixel(quietBack)
+m.startMerging(["c", "a"], "Joining both apps on one screen…  Click to stop."); overview.letThrough(true); spin(0.4)
+expect("opaque while macOS works", m.isFrozen && m.isBusy && pixel(quietBack) != backAtRest && abs(pixel(quietBack).redComponent - 0.11) < 0.01 && window.ignoresMouseEvents)
+shot("overview-joining-real")
+send(.leftMouseDown, tile(1)); send(.leftMouseDragged, tile(3)); send(.leftMouseUp, tile(3)); spin(0.2); expect("no second one at a time", got.isEmpty)
+overview.letThrough(false)
+m.finishWorking(); m.isTravelling = false; m.carryBack(); m.hovered = nil; spin(0.4)
+expect("and see-through again after it", pixel(quietBack) == backAtRest && !window.ignoresMouseEvents)
 var group: NSPoint?
 for y in stride(from: size.height - 270, to: size.height - 460, by: -10) where group == nil {
     let p = NSPoint(x: size.width / 2 - 90, y: y)
@@ -131,7 +178,7 @@ if let group { click(group); expect("click goes to the group", got == ["group g1
     try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "build/samples/overview-carry.png"))
     send(.leftMouseUp, NSPoint(x: size.width / 2 - 340, y: tile(0).y)); expect("drop asks for full screen", got == ["full g1 - 0"] && m.isBusy)
     m.carryBack(.init("no")); spin(0.5)
-    expect("failure brings it back with a line, order untouched", m.carry == nil && m.notice?.text == "no" && m.tiles.map(\.id) == ["a", "b", "c", "d"])
+    expect("failure brings it back with a line, order untouched", got.isEmpty && m.carry == nil && m.notice?.text == "no" && m.tiles.map(\.id) == ["a", "b", "c", "d"])
     send(.leftMouseDown, group); send(.leftMouseDragged, NSPoint(x: group.x, y: group.y - 200)); send(.leftMouseUp, NSPoint(x: group.x, y: group.y - 200)); spin(0.4)
     expect("dropping elsewhere does nothing", got.isEmpty && m.carry == nil)
     m.windowList = .items([WindowItem(id: 7, title: "w", isMinimized: false)]); m.expandedGroup = "g2"; spin(0.3)

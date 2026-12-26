@@ -1,0 +1,74 @@
+import Testing
+@testable import SwoopbarCore
+
+@Suite struct SpacesBarTests {
+    private let display = SpacesBar.Box(x: 0, y: 0, width: 3008, height: 1692)
+    /// Ten thumbnails as macOS 27.2 gave them on 26 December 2026.
+    private func raw(_ names: [String], shift: Double = 0) -> [SpacesBar.Raw] {
+        names.enumerated().map { .init(name: $1, position: .init(x: 1504 + (Double($0) - Double(names.count - 1) / 2) * 192 + shift, y: 77), width: 190, height: 129) }
+    }
+    private let ten = ["Desktop", "PairB", "PairA", "Mail", "Safari", "x", "y", "z", "Notes", "w"]
+
+    @Test func thePositionIsTheMiddleOnMacOS27() throws {
+        let row = try #require(SpacesBar.row(raw(ten), in: display))
+        #expect(SpacesBar.middle(row[2].box) == .init(x: 1024, y: 77) && row[2].box.x == 929)
+        #expect(SpacesBar.canGrab(row[2].box, in: display))
+    }
+    @Test func anotherMacOSMayGiveTheCorner() throws {
+        let row = try #require(SpacesBar.row(raw(ten, shift: -95), in: display))
+        #expect(SpacesBar.middle(row[2].box).x == 1024)
+        #expect(SpacesBar.row(raw(ten, shift: 95), in: display) == nil && SpacesBar.row(raw(ten, shift: 40), in: display) == nil && SpacesBar.row([], in: display) == nil)
+    }
+    @Test func onlyWhatIsInReach() {
+        let second = SpacesBar.Box(x: -1920, y: 200, width: 1920, height: 1080)
+        #expect(SpacesBar.canGrab(.init(x: -1900, y: 210, width: 190, height: 120), in: second))
+        for b in [SpacesBar.Box(x: -1960, y: 210, width: 190, height: 120), .init(x: -100, y: 210, width: 190, height: 120), .init(x: -1000, y: 210, width: 190, height: 30), .init(x: -1000, y: 900, width: 190, height: 120)] {
+            #expect(!SpacesBar.canGrab(b, in: second), "\(b)")
+        }
+    }
+
+    @Test func thePlacesHaveToFitTheNames() {
+        let apps = [[], ["PairB"], ["PairA"], ["Mail"], ["Safari"], ["Xcode"], [], [], ["Notes"], []]
+        #expect(SpacesBar.doubt(names: ten, apps: apps) == nil)              // "x" is the title of a window, which proves nothing
+        #expect(SpacesBar.doubt(names: Array(ten.dropLast()), apps: apps) == "9 thumbnails for 10 Spaces")
+        var other = ten; other.swapAt(2, 3)
+        #expect(SpacesBar.doubt(names: other, apps: apps) == "another order")
+        // Two windows of one app, and a title that names another app.
+        #expect(SpacesBar.doubt(names: ["Desktop", "Safari", "Safari", "How to use Safari - Mail"], apps: [[], ["Safari"], ["Safari"], ["Mail"]]) == nil)
+    }
+    @Test func theDraggedAppComesFromItsSide() {
+        #expect(SpacesBar.side(from: 2, to: 1) == .right && SpacesBar.side(from: 1, to: 2) == .left && SpacesBar.side(from: 8, to: 1) == .right)
+    }
+
+    @Test func dropsOnlyIfAllOthersAreElsewhere() throws {
+        func now(_ n: [String]) throws -> [SpacesBar.Thumbnail] { try #require(SpacesBar.row(raw(n), in: display)) }
+        func objection(_ n: [String], a: Int = 2, b: Int = 1, x: Double = 832) throws -> String? { SpacesBar.objection(before: ten, pair: (2, 1), now: try now(n), a: a, b: b, x: x) }
+        var joined = ten; joined[1] = "PairB and PairA"
+        #expect(try objection(ten) == nil && objection(joined) == nil)
+        #expect(try objection(joined, x: 1216) == "another Space was under the pointer" && objection(joined, x: 640) == "another Space was under the pointer")
+        #expect(try objection(joined, x: 1024) == "not on the other thumbnail")
+        #expect(try objection(Array(ten.dropLast())) == "the row has changed")
+        var strange = joined; strange[4] = "?"
+        #expect(try objection(strange) == "an unknown thumbnail")
+        // Dragged past others: the two have other places now, and the rest closed up.
+        let far = ["Desktop", "PairB and Mail", "Mail", "PairA", "Safari"], was = ["Desktop", "PairB", "PairA", "Safari", "Mail"]
+        #expect(SpacesBar.objection(before: was, pair: (4, 1), now: try now(far), a: 2, b: 1, x: SpacesBar.middle(try now(far)[1].box).x) == nil)
+    }
+
+    @Test func theWay() {
+        let a = SpacesBar.Box(x: 900, y: 20, width: 190, height: 129), b = SpacesBar.Box(x: 708, y: 20, width: 190, height: 129), far = SpacesBar.Box(x: 2436, y: 20, width: 190, height: 129)
+        let near = SpacesBar.path(from: a, to: b), long = SpacesBar.path(from: a, to: far)
+        #expect(near.first == .init(x: 987, y: 84.5) && near.last == SpacesBar.middle(b) && near.count == 46)
+        #expect(long.last == SpacesBar.middle(far) && long.count > near.count && long.count <= 121)
+        #expect(zip(near, near.dropFirst()).allSatisfy { $0.x > $1.x } && zip(long, long.dropFirst()).allSatisfy { $0.x < $1.x })
+        // Never a jump over a whole thumbnail.
+        #expect(zip(long, long.dropFirst()).allSatisfy { $1.x - $0.x < 95 })
+        #expect(SpacesBar.follow(.init(x: 0, y: 0), to: .init(x: 30, y: 40), limit: 10) == .init(x: 6, y: 8) && SpacesBar.follow(.init(x: 3, y: 4), to: .init(x: 3, y: 4), limit: 10) == .init(x: 3, y: 4))
+    }
+    /// As seen in a join by hand: dragged past three others, whose order stayed.
+    @Test func theOthersKeepTheirOrder() {
+        let before = [4, 1197, 1118, 29, 524, 1201, 114], after = [4, 1197, 1118, 29, 524, 114]
+        #expect(SpacesBar.othersKept(before, after, except: [1197, 1201]))
+        #expect(!SpacesBar.othersKept(before, [4, 1197, 29, 1118, 524, 114], except: [1197, 1201]) && !SpacesBar.othersKept(before, [4, 1197, 1118, 29, 524], except: [1197, 1201]))
+    }
+}

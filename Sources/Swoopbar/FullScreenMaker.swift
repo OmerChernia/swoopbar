@@ -33,7 +33,9 @@ final class FullScreenMaker {
     init(spaces: SpaceReader, instant: InstantSpaces, wantsInstant: @escaping () -> Bool) {
         self.spaces = spaces; self.instant = instant; self.wantsInstant = wantsInstant
     }
-    func cancel() { isCancelled = true }
+    func cancel() { isCancelled = true; cancels += 1 }
+    /// Work of several steps compares it, because each step starts afresh.
+    private(set) var cancels = 0
 
     @MainActor func make(_ t: Target) async -> Outcome {
         isRunning = true; isCancelled = false
@@ -146,7 +148,7 @@ final class FullScreenMaker {
         let s = state
         return s.all.flatMap(\.spaces).contains { $0.windows.contains { $0.id == window } } || spaces.desktopWindows(s).contains { $0.id == window }
     }
-    @MainActor private func reach(_ space: Int, _ app: NSRunningApplication) async -> Bool {
+    @MainActor func reach(_ space: Int, _ app: NSRunningApplication) async -> Bool {
         if state.current?.id == space { return true }
         if await go(space) { return true }
         if isCancelled { return false }
@@ -170,8 +172,8 @@ final class FullScreenMaker {
         guard wantsInstant(), InstantSpaces.isAllowed else { return false }
         return await withCheckedContinuation { c in instant.go(to: space, on: display) { ok, _ in c.resume(returning: ok) } }
     }
-    @MainActor private func pause(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)) }
-    @MainActor private func wait(_ seconds: Double, _ done: () -> Bool) async -> Bool {
+    @MainActor func pause(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)) }
+    @MainActor func wait(_ seconds: Double, _ done: () -> Bool) async -> Bool {
         let end = now + seconds
         while now < end { if done() { return true }; await pause(0.04) }
         return done()
@@ -179,7 +181,7 @@ final class FullScreenMaker {
 
     // MARK: Accessibility, off the main thread because an app may be slow to answer
 
-    private func ax<T>(_ work: @escaping () -> T) async -> T {
+    func ax<T>(_ work: @escaping () -> T) async -> T {
         await withCheckedContinuation { c in queue.async { c.resume(returning: work()) } }
     }
     private func canBeFullScreen(_ e: AXUIElement) async -> Bool { await canSet(e, "AXFullScreen") }

@@ -184,6 +184,8 @@ public final class OverviewPanel {
     public func show(on screen: NSScreen, reason: String) { place(screen.frame, reason: reason) }
     /// Escape works again after another app was in front.
     public func takeKeyboard() { if isOpen { host.window.makeKey() } }
+    /// Clicks go through while Mission Control works behind it, and nothing makes a new panel meanwhile.
+    public func letThrough(_ on: Bool) { host.isCovering = on; host.window.ignoresMouseEvents = on }
     public func place(_ frame: NSRect, reason: String, takesKeyboard: Bool = true) {
         self.takesKeyboard = takesKeyboard
         (host.window as? Panel)?.takesKeyboard = takesKeyboard

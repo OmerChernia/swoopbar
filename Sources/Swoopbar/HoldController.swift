@@ -35,6 +35,11 @@ final class HoldController: UsesServices {
     }
 
     func handle(_ e: InputEvent, from source: InputSource) {
+        // Two screens are being joined or split: a press must not open, close or move anything.
+        if overview.isMerging {
+            if case .press = e { log.write("press ignored, joining") } else if case .tap = e { log.write("tap ignored, joining") }
+            return
+        }
         if hold.session != nil, let holder, holder !== source { return }
         holder = source
         switch e {
@@ -83,6 +88,7 @@ final class HoldController: UsesServices {
         }
     }
     private func holdTick() {
+        if overview.isMerging { holder?.endHold(); endHold(); return }
         finishHold()
         guard let h = hold.session else { endHold(); return }
         if h.isExpired(at: now) { log.write("hold expired"); holder?.endHold(); endHold() } else { updateStrip() }

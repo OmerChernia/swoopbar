@@ -77,6 +77,9 @@ again, unless you [sign the app yourself](#build).
 - **The bar.** Shows what is full screen now, plus the desktop. Apps keep the order you give them.
 - **The overview.** A short click, or a three-finger tap, shows everything that is open. Drag sideways to reorder,
   drag up to make a window full screen, drag down to leave full screen.
+- **Two apps on one screen.** In the overview, drag an app onto the middle of another one. Swoopbar opens Mission Control behind the
+  overview and drags one thumbnail onto the other for you, which takes a few seconds. For that time it holds the pointer; a click stops it.
+  The button with two arrows on a shared tile gives each app its own screen again.
 - **Close and minimise.** Point at an app or a window for its buttons, or click it with the wheel to close it.
   Closing presses the window's own red button, so apps still ask about unsaved work.
 - **Instant jumps** (optional). Skips the macOS slide between Spaces.
@@ -132,7 +135,7 @@ Nothing is asked for at launch. The first window explains each permission, and y
 | Permission | Needed for | Without it |
 | --- | --- | --- |
 | Bluetooth | The mouse's thumb button | Use the trackpad |
-| Device Control and Data Access (called Accessibility before macOS 27) | Instant jumps, choosing, closing and minimising windows, full screen by dragging | Jumps use the macOS slide, as they always do on macOS 26 |
+| Device Control and Data Access (called Accessibility before macOS 27) | Instant jumps, choosing, closing and minimising windows, full screen by dragging, joining two apps | Jumps use the macOS slide, as they always do on macOS 26 |
 | Screen & System Audio Recording | Pictures on tiles | Tiles show a colour |
 
 The second one is broad: macOS has no smaller permission for controlling windows.
@@ -182,6 +185,8 @@ Swoopbar relies on parts of macOS that Apple does not document, so a macOS updat
 - `InstantSpaces` posts Dock swipes with no travel. See [THIRD-PARTY.md](THIRD-PARTY.md).
 - `TrackpadSource` reads touches through MultitouchSupport. macOS still gets every touch.
 - `WindowPictures` takes window pictures through SkyLight, and the desktop through ScreenCaptureKit.
+- `SpacesJoiner` opens Mission Control through the Dock, reads its thumbnails with Accessibility, and drags one onto the other. It holds
+  mouse moves and clicks back only for that time.
 - `ThumbButtonSource` listens on Logitech's Bluetooth channel. It turns notifications on and sends the mouse no commands.
 
 Debug builds have a few test modes; the installed app does not. `swift run Swoopbar --window-test <file>` and `--jump-test <file>` try
@@ -193,6 +198,8 @@ control permission for your terminal. `--record-touches <file>` saves 75 seconds
 
 - On macOS 26, without the control permission, or when an instant jump fails, the jump uses the macOS slide.
 - A window that has no full screen of its own cannot be dragged up.
+- Only two apps that each fill a screen on the same display can be joined, and only if both show in Mission Control's row without scrolling.
+  macOS chooses the sides. This was tried on macOS 27; where Mission Control does not allow it, nothing is changed.
 - Some windows forbid pictures. Their tiles keep the colour.
 - A tile stands for an app. If an app has several full-screen windows, you cannot choose which one yet.
 

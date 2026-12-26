@@ -34,6 +34,10 @@ final class Services {
         orders.reorder(visible: visible, on: display)
         preferences.displayOrders = orders.saved
     }
+    func placePair(_ pair: String, at target: String, on display: String) {
+        orders.placePair(pair, at: target, on: display)
+        preferences.displayOrders = orders.saved
+    }
     /// `windows` are those of the desktops of `s`, if the caller has them already.
     func models(_ tiles: [Tile], in s: SpaceReader.Snapshot, windows: [DesktopWindow]? = nil) -> [TileModel] {
         tiles.map { t in

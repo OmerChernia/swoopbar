@@ -11,6 +11,9 @@ final class OverviewController: UsesServices {
     private var groupPIDs: [String: pid_t] = [:]
     private var frontWindows: [String: Int] = [:]        // frontmost regular window of each app
     private var overviewTimer: Timer?
+    /// Two screens are being joined, or one split. Nothing may open or close the overview until it is over.
+    private(set) var isMerging = false
+    private var joiner: SpacesJoiner?
     private(set) var isLeaving = false      // a choice was made; the panel stays only until the new Space is there
     private var trip = OverviewTrip()
     private var display = ""                  // where it is open; "" when Spaces cannot be read
@@ -69,10 +72,14 @@ final class OverviewController: UsesServices {
         m.onFullScreen = { [weak self] id, window, gap in self?.makeFullScreen(id, window: window, gap: gap) }
         m.onLower = { [weak self] id in self?.act(.leaveFullScreen, on: .tile(id)) }
         m.onAction = { [weak self] a, t in self?.act(a == .close ? .close : .minimize, on: t) }
+        m.joinSides = { [weak self] in self?.joinSides($0) ?? [:] }
+        m.onJoin = { [weak self] id, tile in self?.join(id, to: tile) }
+        m.onSplit = { [weak self] id in self?.splitPair(id) }
         m.onAskPermission = { [weak self] in self?.close("permission"); WindowRaiser.askPermission() }
     }
 
     func open(_ reason: String) {
+        guard !isMerging else { return }
         guard let screen = NSScreen.underCursor else { log.write("no screen for the overview"); return }
         let m = overview.model
         let s = spaces.snapshot(screen: screen)
@@ -81,6 +88,7 @@ final class OverviewController: UsesServices {
         trip.open(at: s.current?.id)
         tripApp = NSWorkspace.shared.frontmostApplication
         fill(screen)
+        m.offersJoining = SpacesJoiner.isOffered
         m.tintOpacity = services.tintOpacity
         m.paletteTile = nil; m.expandedGroup = nil; m.windowList = .loading
         isLeaving = false
@@ -142,7 +150,7 @@ final class OverviewController: UsesServices {
         if m.others != others { m.others = others }
     }
     func leave(_ reason: String, _ jump: (@escaping () -> Void) -> Void) {
-        guard !isLeaving else { return }
+        guard !isLeaving, !isMerging else { return }
         isLeaving = true
         overviewTimer?.invalidate(); overviewTimer = nil
         maker.cancel()
@@ -151,6 +159,7 @@ final class OverviewController: UsesServices {
         services.cover(with: overview.host, hide: { [weak self] in self?.overview.hide(reason); self?.isLeaving = false }, jump)
     }
     func close(_ reason: String) {
+        if isMerging { log.write("stop asked: \(reason)"); joiner?.cancel(); maker.cancel(); return }
         isLeaving = false
         overviewTimer?.invalidate(); overviewTimer = nil
         maker.cancel()
@@ -213,7 +222,7 @@ final class OverviewController: UsesServices {
             m.carryBack(.init("Opening a window in full screen needs \(Permission.control).", offersPermission: true))
             return
         }
-        guard let pid = groupPIDs[id], !maker.isRunning else { m.carryBack(); return }
+        guard let pid = groupPIDs[id], !maker.isRunning, !isMerging else { m.carryBack(); return }
         let element = window.flatMap(raiser.element)
         if window != nil, element == nil { m.carryBack(); return }
         let target = FullScreenMaker.Target(pid: pid, window: window == nil ? frontWindows[id] : nil, element: element)
@@ -242,6 +251,102 @@ final class OverviewController: UsesServices {
         }
     }
 
+    // MARK: Two apps on one screen
+
+    /// The tiles that this one can join, with the half macOS will give it.
+    private func joinSides(_ id: String) -> [String: PairSide] {
+        guard SpacesJoiner.isOffered else { return [:] }
+        let s = spaces.snapshot(display: display), order = s.order
+        guard let from = place(id, s).flatMap({ order.firstIndex(of: $0.space) }) else { return [:] }
+        var out: [String: PairSide] = [:]
+        for t in overview.model.tiles where JoinAim.canJoin(id, t.id) {
+            if let p = place(t.id, s), p.apps.count == 1, let to = order.firstIndex(of: p.space) { out[t.id] = SpacesBar.side(from: from, to: to) }
+        }
+        return out
+    }
+    private func window(_ p: FullScreenPlace?) -> PairWindow? {
+        guard let p, p.apps.count == 1 else { return nil }
+        return p.apps[0].window.map { PairWindow(id: $0.id, pid: $0.pid) }
+    }
+    private func join(_ id: String, to tile: String) {
+        guard let s = readyToMerge(), let a = window(place(id, s)), let b = window(place(tile, s)), let pair = TileID.of([id, tile]), let work = SpacesJoiner(spaces: spaces, display: display) else { return }
+        joiner = work
+        merge([tile, id], "Joining both apps on one screen…  Click to stop.") { [self] in
+            overview.letThrough(true)
+            // The overview is opaque by then.
+            await maker.pause(0.22)
+            let o = await work.join(a, to: b)
+            overview.letThrough(false)
+            log.write("join \(id) to \(tile): \(o) ms=\(Int((now - began) * 1000))\(work.stages)")
+            switch o {
+            case .joined(let space):
+                services.placePair(pair, at: tile, on: display)
+                return spaces.snapshot(display: display).current?.id == space ? .leave : .stay(nil)
+            case .cancelled: return .stay(nil)
+            case .failed(_, asBefore: true): return .stay(.init("macOS did not join them. Nothing was changed."))
+            case .failed: return .stay(.init("macOS did not join them. The order of your screens may have changed."))
+            }
+        }
+    }
+    private func splitPair(_ id: String) {
+        guard let s = readyToMerge(), let apps = place(id, s)?.apps, apps.count == 2, let a = apps[0].window, let b = apps[1].window else { return }
+        merge([id], "Giving each app its own screen…") { [self] in
+            await maker.pause(0.22)
+            let world = PairSplitter(maker: maker, spaces: spaces, display: display)
+            let o = await PairMaker.split(PairWindow(id: a.id, pid: a.pid), PairWindow(id: b.id, pid: b.pid), in: world)
+            log.write("split \(id): \(o) ms=\(Int((now - began) * 1000))\(world.stages)")
+            switch o {
+            case .done, .refused: return .stay(nil)
+            case .undone: return .stay(world.isStopped ? nil : .init("That did not work. Nothing was changed."))
+            case .stuck: return .stay(.init("That did not work, and a window may have left full screen. Drag it up to put it back."))
+            }
+        }
+    }
+    private func readyToMerge() -> SpaceReader.Snapshot? {
+        guard WindowRaiser.isTrusted else {
+            overview.model.carryBack(.init("This needs \(Permission.control).", offersPermission: true))
+            return nil
+        }
+        return maker.isRunning || isMerging || isLeaving ? nil : spaces.snapshot(display: display)
+    }
+    private func place(_ tile: String, _ s: SpaceReader.Snapshot) -> FullScreenPlace? {
+        let all = s.places(ofTile: tile)
+        return all.first { $0.space == s.current?.id } ?? all.first
+    }
+    private enum After { case leave, stay(OverviewModel.Notice?) }
+    private var began: TimeInterval = 0
+    /// The overview covers it, opaque, and stays unless there is a new Space to show.
+    private func merge(_ tiles: [String], _ text: String, _ work: @escaping @MainActor () async -> After) {
+        let m = overview.model
+        isMerging = true
+        began = now
+        trip.travelled()
+        jumper.cancelPending()
+        pictures.pause()
+        m.startMerging(tiles, text)
+        overview.host.watch("joining or splitting", limit: 12)
+        Task { @MainActor in
+            let after = await work()
+            isMerging = false; joiner = nil
+            guard overview.isOpen else { return }
+            if case .leave = after {
+                overviewTimer?.invalidate(); overviewTimer = nil; raiser.forget()
+                _ = trip.close(cancelled: false)
+                overview.hide("joined")
+                return
+            }
+            m.finishWorking()
+            if case .stay(let notice) = after { m.carryBack(notice) }
+            guard let screen = NSScreen.with(uuid: display) else { m.isTravelling = false; close("display gone"); return }
+            withAnimation(.snappy(duration: 0.18)) { fill(screen) }
+            // macOS gives the keyboard to an app now; that must not close the overview.
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard overview.isOpen, m.working == nil else { return }
+            overview.takeKeyboard()
+            m.isTravelling = false
+        }
+    }
+
     /// Close, minimise or leave full screen, for one window. The overview stays open and shows the result.
     private func act(_ action: FullScreenMaker.Action, on t: OverviewModel.Target) {
         let m = overview.model
@@ -249,13 +354,10 @@ final class OverviewController: UsesServices {
             m.carryBack(.init("This needs \(Permission.control).", offersPermission: true))
             return
         }
-        guard !maker.isRunning, !isLeaving, let screen = NSScreen.with(uuid: display) ?? .underCursor else { return }
+        guard !maker.isRunning, !isMerging, !isLeaving, let screen = NSScreen.with(uuid: display) ?? .underCursor else { return }
         let id: String, target: FullScreenMaker.Target
         var alsoLeaves: SpaceWindow?         // the other window of a pair that goes down as a whole
-        func place(_ tile: String) -> FullScreenPlace? {
-            let s = spaces.snapshot(screen: screen), all = s.places(ofTile: tile)
-            return all.first { $0.space == s.current?.id } ?? all.first
-        }
+        func place(_ tile: String) -> FullScreenPlace? { self.place(tile, spaces.snapshot(screen: screen)) }
         switch t {
         case .elsewhere: return
         case .tile(let tile):

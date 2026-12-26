@@ -104,6 +104,57 @@ public final class OverviewModel: ObservableObject {
     public var onLower: (String) -> Void = { _ in }
     /// On its way out of full screen; already shown below, where it was dropped.
     @Published public internal(set) var lowered: String?
+    // MARK: Two apps side by side
+
+    /// The half of a tile where the dragged app would land. macOS decides which one.
+    public struct Join: Equatable {
+        public let tile: String, side: PairSide, icon: NSImage?
+        public init(tile: String, side: PairSide, icon: NSImage?) { self.tile = tile; self.side = side; self.icon = icon }
+    }
+    @Published public internal(set) var join: Join?
+    private var aimed: Join?, armed: DispatchWorkItem?
+    /// The tiles that the dragged one can join, with the half it would get. Asked once for each drag.
+    public var joinSides: (String) -> [String: PairSide] = { _ in [:] }
+    private(set) var sides: [String: PairSide] = [:]
+    /// Whether this Mac can join at all.
+    @Published public var offersJoining = false
+    /// What was dragged, and the tile it was dropped on.
+    public var onJoin: (String, String) -> Void = { _, _ in }
+    public var onSplit: (String) -> Void = { _ in }
+    func beginDrag(_ id: String) { sides = joinSides(id) }
+    func aim(_ id: String, _ icon: NSImage?, at p: CGPoint) {
+        var new: Join?
+        let width = StripLayout.tileWidth(count: tiles.count, screenWidth: screenWidth)
+        if p.y > Self.top, p.y < Self.top + width + StripLayout.padding * 2,
+           let i = JoinAim.target(x: p.x, count: tiles.count, tile: width, gap: StripLayout.gap), let side = sides[tiles[i].id] {
+            new = Join(tile: tiles[i].id, side: side, icon: icon)
+        }
+        guard new != aimed else { return }
+        aimed = new
+        armed?.cancel(); armed = nil
+        if join != nil { join = nil }
+        guard let new else { return }
+        let work = DispatchWorkItem { [weak self] in if self?.aimed == new { self?.join = new } }
+        armed = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + JoinAim.dwell, execute: work)
+    }
+    /// For the samples.
+    public func showJoin(_ j: Join) { join = j }
+    /// The end of a drag. nil if it was not over the middle of a tile.
+    func takeAim() -> Join? {
+        armed?.cancel(); armed = nil; aimed = nil
+        defer { join = nil }
+        return join
+    }
+    /// The tiles that macOS is joining or splitting right now. The overview is opaque meanwhile, because Mission Control works behind it.
+    @Published public internal(set) var merging: Set<String> = []
+    /// Stays until `finishWorking` or the next notice.
+    public func startMerging(_ ids: [String], _ text: String) {
+        hovered = nil; pressed = nil; paletteTile = nil; expandedGroup = nil
+        merging = Set(ids); working = ids.first.map(Target.tile); isTravelling = true
+        notice = .init(text)
+    }
+
     /// Moves a tile to the lower row at once. The next real reading of the windows confirms it or puts it back.
     public func lower(_ tile: TileModel) {
         let marked = tiles.indices.contains(current) ? tiles[current].id : nil
@@ -119,10 +170,11 @@ public final class OverviewModel: ObservableObject {
     }
     func isLowered(_ app: String) -> Bool { lowered.map { TileID.apps($0).contains(app) } ?? false }
     func isWorking(onTile id: String) -> Bool {
+        if !merging.isEmpty { return !merging.contains(id) }
         if case .part(id, _) = working { return true }
         return working == .tile(id)
     }
-    public func finishWorking() { working = nil; lowered = nil }
+    public func finishWorking() { working = nil; lowered = nil; merging = []; _ = takeAim() }
     func act(_ a: WindowAction, _ t: Target) {
         guard working == nil, !isBusy, t != .tile(AppID.desktop) else { return }
         if case .elsewhere = t { return }
@@ -199,6 +251,7 @@ public struct OverviewView: View {
     @Environment(\.isSampleRendering) private var sample
     @State private var dragged: String?
     @State private var dragDistance: CGFloat = 0
+    @State private var dragX: CGFloat = 0           // of the pointer, from the middle of the row
     @State private var dragDown: CGFloat = 0
     @State private var lowering = false
 
@@ -209,6 +262,8 @@ public struct OverviewView: View {
             ZStack {
                 if !sample { BehindWindowBlur() }
                 Color.black.opacity(0.35)
+                // Nothing of what macOS does behind it may show through.
+                Color(white: 0.11).opacity(model.merging.isEmpty ? 0 : 1).animation(.easeInOut(duration: 0.18), value: model.merging.isEmpty)
             }
             .contentShape(Rectangle())
             .onTapGesture { if model.paletteTile != nil { model.paletteTile = nil } else { model.onClose("click outside") } }
@@ -218,8 +273,11 @@ public struct OverviewView: View {
                     .overlay(alignment: .topLeading) { palette }
                     .zIndex(1)
                 hint
-                if !model.groups.isEmpty { windows }
-                if !model.others.isEmpty { others }
+                Group {
+                    if !model.groups.isEmpty { windows }
+                    if !model.others.isEmpty { others }
+                }
+                .opacity(model.merging.isEmpty ? 1 : 0.35)
             }
             .padding(.top, OverviewModel.top)
             if let name = model.displayName { label(name).padding(.top, OverviewModel.top - 26) }
@@ -239,7 +297,9 @@ public struct OverviewView: View {
             }
                 .frame(height: 16)
         } else {
-            Text("Drag sideways to reorder, up for full screen, down to leave it. For two apps side by side, point at the green button of a window on the desktop. Right-click to change the colour.")
+            Text(model.offersJoining
+                 ? "Drag sideways to reorder, up for full screen, down to leave it, or onto another app to share the screen. Right-click to change the colour."
+                 : "Drag sideways to reorder, up for full screen, down to leave it. Right-click to change the colour.")
                 .font(.system(size: 13)).foregroundStyle(.white.opacity(0.65)).frame(height: 16)
         }
     }
@@ -267,6 +327,8 @@ public struct OverviewView: View {
                 TileView(tile: tile, width: model.tileWidth, isCurrent: i == model.current, highlighted: isHighlighted(tile.id), tintOpacity: model.tintOpacity,
                          pressed: model.pressed == .tile(tile.id) && dragged == nil)
                     .opacity(model.isWorking(onTile: tile.id) ? 0.35 : dragged == tile.id && lowering ? 0.8 : 1)
+                    .overlay { if let j = model.join, j.tile == tile.id { landing(j) } }
+                    .overlay { if model.merging.contains(tile.id) { progress } }
                     .overlay(MouseArea(
                         onHover: { hover(.tile(tile.id), $0) },
                         onPress: { model.pressed = $0 ? .tile(tile.id) : nil },
@@ -277,7 +339,10 @@ public struct OverviewView: View {
                     .overlay(alignment: .topLeading) { buttons(tile) }
                     .padding(.leading, model.gap == i ? pitch : 0)
                     .padding(.trailing, model.gap == model.tiles.count && i == model.tiles.count - 1 ? pitch : 0)
-                    .offset(x: offset(i, tile.id), y: dragged == tile.id ? dragDown : 0)
+                    // Small and below the pointer, so that the half can be seen.
+                    .scaleEffect(dragged == tile.id && model.join != nil ? 0.5 : 1)
+                    .offset(x: offset(i, tile.id), y: dragged == tile.id ? dragDown + (model.join == nil ? 0 : model.tileWidth * 0.6) : 0)
+                    .animation(reduceMotion ? nil : .snappy(duration: 0.16), value: model.join)
                     .zIndex(dragged == tile.id ? 2 : 0)
                     .animation(reduceMotion || dragged == tile.id ? nil : .snappy(duration: 0.18), value: dropIndex)
                     .accessibilityAction { model.onTile(tile.id) }
@@ -289,6 +354,29 @@ public struct OverviewView: View {
         .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: model.gap)
     }
 
+    /// The half that a drop would fill, with the app that comes.
+    private func landing(_ j: OverviewModel.Join) -> some View {
+        let w = model.tileWidth, half = RoundedRectangle(cornerRadius: w * 0.1, style: .continuous)
+        return half.fill(Color.stripBlue.opacity(0.82))
+            .overlay(half.strokeBorder(.white.opacity(0.9), lineWidth: 2))
+            .overlay { if let i = j.icon { Image(nsImage: i).resizable().interpolation(.high).scaledToFit().frame(width: w * 0.34) } }
+            .padding(w * 0.035)
+            .frame(width: w / 2, height: w)
+            .frame(width: w, alignment: j.side == .left ? .leading : .trailing)
+            .allowsHitTesting(false)
+    }
+
+    private var progress: some View {
+        let shape = RoundedRectangle(cornerRadius: model.tileWidth * 0.17, style: .continuous)
+        return shape.fill(.black.opacity(0.45))
+            .overlay(shape.strokeBorder(Color.stripBlue, lineWidth: 3))
+            .overlay {
+                // A sample has no moving parts.
+                if sample { Image(systemName: "rectangle.split.2x1").font(.system(size: 30)).foregroundStyle(.white) }
+                else { ProgressView().controlSize(.regular).tint(.white).environment(\.colorScheme, .dark) }
+            }
+            .allowsHitTesting(false)
+    }
     /// The blue frame is only where the pointer is. The current app has its own mark.
     private func isHighlighted(_ id: String) -> Bool {
         dragged == nil && model.carry == nil && model.working == nil && model.hovered == .tile(id)
@@ -300,16 +388,23 @@ public struct OverviewView: View {
         if tile.parts.isEmpty {
             if tile.id != AppID.desktop, model.tileWidth > 70 { controls(.tile(tile.id)).padding(8) }
         } else if model.tileWidth > 116 {
+            ZStack(alignment: .top) {
+            if showsControls(.tile(tile.id)) {
+                control(.white, "arrow.left.and.right", "Give each app its own screen") { model.notice = nil; model.onSplit(tile.id) }
+                    .frame(width: model.tileWidth).padding(.top, model.tileWidth - 30)
+            }
             HStack(spacing: 0) {
                 ForEach(tile.parts) { p in
                     controls(.part(tile: tile.id, app: p.id), over: .tile(tile.id)).padding(8).frame(width: model.tileWidth / CGFloat(tile.parts.count), alignment: .leading)
                 }
             }
+            }
         }
     }
+    private func showsControls(_ t: OverviewModel.Target) -> Bool { model.hovered == t && dragged == nil && model.carry == nil && model.working == nil }
     /// Close and minimise, like the buttons of a Mac window. Only while the pointer is on the item.
     @ViewBuilder private func controls(_ t: OverviewModel.Target, over: OverviewModel.Target? = nil, minimize: Bool = true) -> some View {
-        if model.hovered == over ?? t, dragged == nil, model.carry == nil, model.working == nil {
+        if showsControls(over ?? t) {
             HStack(spacing: 6) {
                 control(Color(red: 1, green: 0.37, blue: 0.34), "xmark", "Close window") { model.act(.close, t) }
                 if minimize { control(Color(red: 1, green: 0.74, blue: 0.18), "minus", "Minimise window") { model.act(.minimize, t) } }
@@ -327,10 +422,13 @@ public struct OverviewView: View {
             .accessibilityLabel(label).accessibilityAddTraits(.isButton).accessibilityAction(.default, action)
     }
 
-    /// Where the dragged tile would land.
+    /// Where the dragged tile would land. It passes a tile it can join only at the far edge, so that this one stays under the pointer.
     private var dropIndex: Int? {
-        guard !lowering, let id = dragged, let from = model.tiles.firstIndex(where: { $0.id == id }) else { return nil }
-        return TileOrder.dragged(model.tiles.map(\.id), from: from, by: dragDistance, pitch: pitch).firstIndex(of: id)
+        guard !lowering, model.join == nil, let id = dragged, let from = model.tiles.firstIndex(where: { $0.id == id }) else { return nil }
+        return landing(from, joins: true)
+    }
+    private func landing(_ from: Int, joins: Bool) -> Int {
+        JoinAim.landing(x: dragX, from: from, count: model.tiles.count, tile: model.tileWidth, gap: StripLayout.gap) { joins && model.sides[model.tiles[$0].id] != nil }
     }
     private func offset(_ i: Int, _ id: String) -> CGFloat {
         if id == dragged { return dragDistance }
@@ -342,16 +440,28 @@ public struct OverviewView: View {
     private func drag(_ id: String, _ d: MouseArea.Drag, ended: Bool) {
         guard model.working == nil, !model.isBusy else { return }
         model.paletteTile = nil
+        if dragged != id, !ended || !model.isReordering { model.beginDrag(id) }
         model.isReordering = !ended
+        dragX = d.point.x
         let distance = d.point.x - d.start.x, over = !model.others.isEmpty && d.point.y >= model.othersTop, down = d.point.y > model.lowerEdge && !over
+        model.aim(id, model.tiles.first { $0.id == id }?.icon, at: down || over ? CGPoint(x: 0, y: -1) : d.point)
+        let join = ended ? model.takeAim() : nil
+        if let join {
+            withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) { dragged = nil; dragDistance = 0; dragDown = 0; lowering = false }
+            model.onJoin(id, join.tile)
+            return
+        }
         guard ended else { dragged = id; dragDistance = distance; dragDown = max(0, d.point.y - d.start.y); lowering = down; return }
         if down, id != AppID.desktop { model.notice = nil; model.onLower(id) }
         // Accepted: it is in the lower row by now. Otherwise it goes back to its place.
         let flyBack = (down || over) && model.lowered != id && !reduceMotion
         withAnimation(flyBack ? .snappy(duration: 0.2) : nil) { dragged = nil; dragDistance = 0; dragDown = 0; lowering = false }
-        if down || over { return }        // moving between displays is not possible
+        if over, id != AppID.desktop { model.carryBack(.init("Apps can only be moved or joined on the same display.")) }
+        if down || over { return }
         guard let from = model.tiles.firstIndex(where: { $0.id == id }) else { return }
-        let ids = TileOrder.dragged(model.tiles.map(\.id), from: from, by: distance, pitch: pitch)
+        // Dropped before the mark appeared: the old meaning, by the middle of the tile.
+        var ids = model.tiles.map(\.id)
+        ids.insert(ids.remove(at: from), at: landing(from, joins: false))
         if ids != model.tiles.map(\.id) { model.onReorder(ids) }
     }
 

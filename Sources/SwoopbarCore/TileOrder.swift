@@ -47,6 +47,12 @@ public struct TileOrder: Equatable {
         return near.map { $0 + 1 } ?? saved.count
     }
 
+    /// A pair that was made by dropping on `target` takes its place.
+    public mutating func placePair(_ pair: String, at target: String) {
+        saved.removeAll { $0 == pair }
+        saved.insert(pair, at: saved.firstIndex(of: target) ?? saved.count)
+    }
+
     /// The list stands still during a hold. The app to jump to at the end of it, or nil if it is gone by then.
     public static func target(_ index: Int, frozen: [Tile], now: [Tile]) -> String? {
         frozen.indices.contains(index) && now.contains(frozen[index]) ? frozen[index].id : nil

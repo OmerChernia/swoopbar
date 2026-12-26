@@ -12,6 +12,11 @@ public struct DisplayOrders: Equatable {
         saved[display] = o.saved
         return true
     }
+    public mutating func placePair(_ pair: String, at target: String, on display: String) {
+        var o = order(display)
+        o.placePair(pair, at: target)
+        saved[display] = o.saved
+    }
     public mutating func reorder(visible: [String], on display: String) {
         var o = order(display)
         o.reorder(visible: visible)

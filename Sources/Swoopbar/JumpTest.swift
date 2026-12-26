@@ -9,7 +9,7 @@ final class JumpTest: NSObject, NSApplicationDelegate {
     private let spaces = SpaceReader()
     private lazy var instant = InstantSpaces(spaces: spaces, log: DiagnosticLog(name: "jump-test"))
     private var lines: [String] = []
-    private let began = ProcessInfo.processInfo.systemUptime
+    private var began = ProcessInfo.processInfo.systemUptime
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
     private struct Stop: Error { let why: String }
     private var state: SpaceReader.Snapshot { spaces.snapshot(screen: .underCursor) }
@@ -21,9 +21,12 @@ final class JumpTest: NSObject, NSApplicationDelegate {
             if InstantSpaces.isAllowed {
                 do {
                     if CommandLine.arguments.contains("--jump-test") { try await all() }
-                    if CommandLine.arguments.contains("--panel-test") { try await panel() } else { try await windows() }
+                    if CommandLine.arguments.contains("--join-dry") { dryJoin() } else if CommandLine.arguments.contains("--join-test") { try await join() }
+                    else if CommandLine.arguments.contains("--panel-test") { try await panel() } else { try await windows() }
                 } catch { note("STOPPED: \((error as? Stop)?.why ?? "\(error)")") }
                 closeTestWindow()
+                for p in pairApps where p.isRunning { p.terminate() }
+                if !pairApps.isEmpty { try? await pause(1.5, false) }
                 if state.current?.id != home { _ = try? await go("home", home, check: false) }
                 if state.current?.id != home, let app = app(on: home) { app.activate(options: []); try? await pause(1.2, false) }
             }
@@ -128,6 +131,115 @@ final class JumpTest: NSObject, NSApplicationDelegate {
         try await step("close a window that refuses", asking) { await maker.perform(.close, $0) }
     }
 
+    // MARK: Joining, with three windows of its own
+
+    /// Everything of the join test that shows and moves nothing.
+    @MainActor private func dryJoin() {
+        let s = state
+        note("dry: offered \(SpacesJoiner.isOffered), Mission Control open \(InstantSpaces.missionControlIsOpen), Spaces \(s.order.count), full screen \(s.places.count)")
+        for n in Self.names { note("dry: \(n) there \(FileManager.default.isExecutableFile(atPath: Self.program(n).path))") }
+    }
+    private static let names = ["PairA", "PairB", "PairC"]
+    private static func program(_ n: String) -> URL { Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent("\(n).app/Contents/MacOS/Swoopbar") }
+    /// Neighbours in both directions, then across the third window, always behind a cover like that of the overview. About a minute.
+    @MainActor private func join() async throws {
+        guard let screen = NSScreen.main else { return }
+        try await quiet()
+        guard let desktop = state.order.first(where: state.desktopIDs.contains) else { return }
+        try await go("desktop", desktop)
+        var w: [PairWindow] = []
+        for n in Self.names {
+            let p = Process()
+            p.executableURL = Self.program(n)
+            p.arguments = ["--pair-window"]
+            try p.run()
+            pairApps.append(p)
+            try await pause(1.5, true)
+            let pid = p.processIdentifier
+            guard let id = (CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []).first(where: {
+                $0[kCGWindowOwnerPID as String] as? Int32 == pid && Int(($0[kCGWindowBounds as String] as? [String: Double])?["Width"] ?? 0) == 640
+            })?[kCGWindowNumber as String] as? Int else { throw Stop(why: "no test window") }
+            w.append(PairWindow(id: id, pid: pid))
+        }
+        let maker = FullScreenMaker(spaces: spaces, instant: instant) { true }, cover = OverviewPanel()
+        defer { cover.hide("test over") }
+        for (n, x) in zip(Self.names, w) {
+            let o = await maker.make(.init(pid: x.pid, window: x.id, element: nil))
+            note("\(n) full screen: \(o)")
+            guard case .done = o else { return }
+            try await pause(0.8, true)
+        }
+        func at(_ x: PairWindow) -> Int { state.here?.spaces.firstIndex { $0.windows.contains { $0.id == x.id } } ?? -1 }
+        func others() -> [Int] { let mine = Set(w.map(\.id)); return state.here?.spaces.filter { s in !s.windows.contains { mine.contains($0.id) } }.map(\.id) ?? [] }
+        let before = others()
+        func round(_ name: String, _ a: PairWindow, _ b: PairWindow) async throws {
+            if now - began > 60 { note("no time left for \(name)"); return }
+            cover.place(screen.frame, reason: "cover", takesKeyboard: false)
+            cover.model.startMerging(["test"], "Test: joining two windows of its own")
+            cover.letThrough(true)
+            try await pause(0.3, true)
+            var looks = 0, gaps = 0
+            let watch = Task { @MainActor in while !Task.isCancelled { looks += 1; if !Self.isOnTop(cover.window) { gaps += 1 }; try? await Task.sleep(nanoseconds: 30_000_000) } }
+            guard let j = SpacesJoiner(spaces: spaces, display: state.display) else { return }
+            let i = at(a), k = at(b), t = now, o = await j.join(a, to: b)
+            inputFrom = now
+            watch.cancel()
+            let info = (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(a.id)) as? [[String: Any]])?.first?[kCGWindowBounds as String] as? [String: Double]
+            note("\(name) \(i)->\(k): \(o) ms=\(Int((now - t) * 1000))\(j.stages) | dragged window x \(Int(info?["X"] ?? -1)) width \(Int(info?["Width"] ?? -1)), expected \(SpacesBar.side(from: i, to: k)) | cover: \(looks) looks, \(gaps) not on top | others kept \(others() == before)")
+            if case .joined = o {
+                let world = PairSplitter(maker: maker, spaces: spaces, display: state.display), t = now
+                let r = await PairMaker.split(a, b, in: world)
+                note("split: \(r) ms=\(Int((now - t) * 1000))\(world.stages) | others kept \(others() == before), places \(w.map(at))")
+            }
+            cover.letThrough(false); cover.hide("next")
+            if o == .cancelled { throw Stop(why: "a click stopped it") }
+            try await pause(0.8, false)
+        }
+        note("places \(w.map(at))")
+        // The last one made is the nearest to the desktop.
+        let row = w.sorted { at($0) < at($1) }
+        try await round("neighbours, to the left", row[1], row[0])
+        let row2 = w.sorted { at($0) < at($1) }
+        try await round("across one, to the left", row2[2], row2[0])
+        let row3 = w.sorted { at($0) < at($1) }
+        try await round("across one, to the right", row3[0], row3[2])
+    }
+    /// Above every window of the Dock and the window manager, and really on the screen.
+    private static func isOnTop(_ w: NSWindow) -> Bool {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        for x in list {
+            if x[kCGWindowNumber as String] as? Int == w.windowNumber { return true }
+            let b = x[kCGWindowBounds as String] as? [String: Double] ?? [:]
+            if ["Dock", "WindowManager", "Window Manager"].contains(x[kCGWindowOwnerName as String] as? String), (b["Height"] ?? 0) > 60, x[kCGWindowAlpha as String] as? Double ?? 0 > 0 { return false }
+        }
+        return false
+    }
+    private var inputFrom: TimeInterval = 0
+    private var hadInput: Bool {
+        inputKind != nil
+    }
+    /// The join test does nothing with the pointer between its drags, so a mouse that moves a little doesn't matter there.
+    private var allowsMoves = false
+    /// Only which kind it was, for the notes.
+    private var inputKind: String? {
+        var kinds: [(CGEventType, String)] = [(.rightMouseDown, "right button"), (.otherMouseDown, "other button"), (.scrollWheel, "wheel"), (.keyDown, "key"), (.flagsChanged, "modifier key")]
+        kinds.append((.leftMouseDown, "left button")); if !allowsMoves { kinds.append((.mouseMoved, "pointer moved")) }
+        let since = now - max(began + 0.2, inputFrom)
+        return kinds.first { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0.0) < since }?.1
+    }
+    /// Waits for hands off, at most 25 s, before anything moves.
+    @MainActor private func quiet() async throws {
+        let from = now, all: [CGEventType] = [.mouseMoved, .leftMouseDown, .leftMouseDragged, .rightMouseDown, .otherMouseDown, .scrollWheel, .keyDown, .flagsChanged]
+        while (all.map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }.min() ?? 99) < 3 {
+            guard now - from < 25 else { throw Stop(why: "the mouse or the keyboard was in use for 25 s, nothing was moved") }
+            try? await Task.sleep(nanoseconds: 200_000_000)
+        }
+        let waited = Int(now - from)
+        began = now; allowsMoves = true
+        note("quiet after \(waited) s")
+    }
+    private var pairApps: [Process] = []
+
     private func app(on space: Int) -> NSRunningApplication? {
         state.all.flatMap(\.spaces).first { $0.id == space }?.windows.first.flatMap { NSRunningApplication(processIdentifier: $0.pid) }
     }
@@ -156,10 +268,7 @@ final class JumpTest: NSObject, NSApplicationDelegate {
 
     @MainActor private func pause(_ seconds: Double, _ check: Bool) async throws {
         try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9))
-        guard check else { return }
-        let kinds: [CGEventType] = [.mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel, .keyDown, .flagsChanged]
-        let idle = kinds.map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }.min() ?? .infinity
-        if idle < now - began - 0.2 { throw Stop(why: "input from the user") }
+        if check, let kind = inputKind { throw Stop(why: "input from the user: \(kind)") }
     }
     private func note(_ s: String) {
         lines.append(String(format: "%6.2f ", now - began) + s)
@@ -184,6 +293,30 @@ final class TouchRecording: NSObject, NSApplicationDelegate {
             try? (lines.joined(separator: "\n") + "\n").write(toFile: CommandLine.arguments.last!, atomically: true, encoding: .utf8)
             NSApp.terminate(nil)
         }
+    }
+}
+
+/// One window of a test app that can share the screen. Ends by itself.
+final class PairWindowApp: NSObject, NSApplicationDelegate {
+    private var window: NSWindow?
+    func applicationWillFinishLaunching(_ n: Notification) {
+        let main = NSMenu(), first = NSMenuItem(), second = NSMenuItem(), menu = NSMenu(title: "Window")
+        menu.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        first.submenu = NSMenu(); second.submenu = menu
+        main.addItem(first); main.addItem(second)
+        menu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        NSApp.mainMenu = main; NSApp.windowsMenu = menu
+    }
+    func applicationDidFinishLaunching(_ n: Notification) {
+        let name = Bundle.main.bundleURL.deletingPathExtension().lastPathComponent, n = ["PairA", "PairB"].firstIndex(of: name) ?? 2
+        let w = NSWindow(contentRect: NSRect(x: 200 + n * 350, y: 300, width: 640, height: 400), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        w.title = "Swoopbar test \(name)"
+        w.isReleasedWhenClosed = false
+        w.collectionBehavior = .fullScreenPrimary
+        w.backgroundColor = [NSColor.systemTeal, .systemOrange, .systemPurple][n]
+        w.makeKeyAndOrderFront(nil)
+        window = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 150) { NSApp.terminate(nil) }
     }
 }
 

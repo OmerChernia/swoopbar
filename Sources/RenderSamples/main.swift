@@ -79,6 +79,16 @@ for dark in [true, false] {
     o.groups = ["com.apple.finder", "com.apple.TextEdit", "com.apple.Preview"].map { GroupModel(id: $0, name: catalog.name($0), icon: catalog.icon($0), count: 1) }
     render(OverviewView(model: o), "overview-split" + end, CGSize(width: 1800, height: 600), dark: dark, colors: colors)
 }
+for dark in [true, false] {
+    let o = OverviewModel()
+    o.tiles = fixed; o.current = 1; o.visible = true; o.tintOpacity = TintStrength.opacity(0.5)
+    o.showJoin(.init(tile: "com.apple.Notes", side: .right, icon: catalog.icon("com.apple.Safari")))
+    o.offersJoining = true
+    render(OverviewView(model: o), "overview-join" + (dark ? "" : "-light"), CGSize(width: 1800, height: 420), dark: dark, colors: dark ? green : light)
+    o.finishWorking()
+    o.startMerging(["com.apple.Notes", "com.apple.Safari"], "Joining both apps on one screen…  Click to stop.")
+    render(OverviewView(model: o), "overview-joining" + (dark ? "" : "-light"), CGSize(width: 1800, height: 420), dark: dark, colors: dark ? green : light)
+}
 render(strip(splitTiles(pictures: false) + extra, 12, 1440, 0.5), "strip-split-many", CGSize(width: 1440, height: 200), colors: green)
 
 let o = OverviewModel()

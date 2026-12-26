@@ -77,7 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UsesServices {
         guard pictures.isOn else { return }
         let id = spaces.snapshot(screen: .underCursor).current?.id
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
-            guard let self, !self.hold.isHolding, !self.maker.isRunning else { return }
+            guard let self, !self.hold.isHolding, !self.maker.isRunning, !self.overview.isMerging else { return }
             let s = self.spaces.snapshot(screen: .underCursor)
             guard s.current?.id == id else { return }
             if s.current?.kind == .desktop {
