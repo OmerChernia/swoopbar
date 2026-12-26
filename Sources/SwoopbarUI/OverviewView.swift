@@ -281,6 +281,7 @@ public struct OverviewView: View {
             }
             .padding(.top, OverviewModel.top)
             if let name = model.displayName { label(name).padding(.top, OverviewModel.top - 26) }
+            floating
             carried
         }
         .coordinateSpace(name: "overview")
@@ -326,7 +327,8 @@ public struct OverviewView: View {
             ForEach(Array(model.tiles.enumerated()), id: \.element.id) { i, tile in
                 TileView(tile: tile, width: model.tileWidth, isCurrent: i == model.current, highlighted: isHighlighted(tile.id), tintOpacity: model.tintOpacity,
                          pressed: model.pressed == .tile(tile.id) && dragged == nil)
-                    .opacity(model.isWorking(onTile: tile.id) ? 0.35 : dragged == tile.id && lowering ? 0.8 : 1)
+                    .opacity(model.isWorking(onTile: tile.id) ? 0.35 : 1)
+                    .opacity(dragged == tile.id ? 0 : 1).animation(nil, value: dragged)      // `floating` is drawn instead
                     .overlay { if let j = model.join, j.tile == tile.id { landing(j) } }
                     .overlay { if model.merging.contains(tile.id) { progress } }
                     .overlay(MouseArea(
@@ -339,11 +341,7 @@ public struct OverviewView: View {
                     .overlay(alignment: .topLeading) { buttons(tile) }
                     .padding(.leading, model.gap == i ? pitch : 0)
                     .padding(.trailing, model.gap == model.tiles.count && i == model.tiles.count - 1 ? pitch : 0)
-                    // Small and below the pointer, so that the half can be seen.
-                    .scaleEffect(dragged == tile.id && model.join != nil ? 0.5 : 1)
-                    .offset(x: offset(i, tile.id), y: dragged == tile.id ? dragDown + (model.join == nil ? 0 : model.tileWidth * 0.6) : 0)
-                    .animation(reduceMotion ? nil : .snappy(duration: 0.16), value: model.join)
-                    .zIndex(dragged == tile.id ? 2 : 0)
+                    .offset(x: offset(i, tile.id), y: dragged == tile.id ? dragDown : 0)
                     .animation(reduceMotion || dragged == tile.id ? nil : .snappy(duration: 0.18), value: dropIndex)
                     .accessibilityAction { model.onTile(tile.id) }
                     .transition(model.lowered == nil ? .opacity : .identity)      // it is already below
@@ -352,6 +350,21 @@ public struct OverviewView: View {
         .padding(StripLayout.padding)
         .glass(30)
         .animation(reduceMotion ? nil : .snappy(duration: 0.18), value: model.gap)
+    }
+    /// The dragged tile, over everything. Within the row `zIndex` does not bring it to the front, because each tile holds an AppKit view.
+    @ViewBuilder private var floating: some View {
+        if let id = dragged, let i = model.tiles.firstIndex(where: { $0.id == id }) {
+            let shape = RoundedRectangle(cornerRadius: model.tileWidth * 0.15, style: .continuous)
+            TileView(tile: model.tiles[i], width: model.tileWidth, isCurrent: i == model.current, highlighted: false, tintOpacity: model.tintOpacity)
+                .background(shape.fill(Color(white: 0.16)).shadow(color: .black.opacity(0.45), radius: 10, y: 4))       // nothing shows through
+                .opacity(lowering ? 0.8 : 1)
+                // Small and below the pointer, so that the half can be seen.
+                .scaleEffect(model.join != nil ? 0.5 : 1)
+                .offset(x: (CGFloat(i) - CGFloat(model.tiles.count - 1) / 2) * pitch + dragDistance, y: OverviewModel.top + StripLayout.padding + dragDown + (model.join == nil ? 0 : model.tileWidth * 0.6))
+                .animation(reduceMotion ? nil : .snappy(duration: 0.16), value: model.join)
+                .allowsHitTesting(false).accessibilityHidden(true)
+                .transition(.identity)
+        }
     }
 
     /// The half that a drop would fill, with the app that comes.

@@ -117,11 +117,15 @@ let sides: [String: PairSide] = ["b": .right, "c": .left, "d": .right]
 m.joinSides = { id in got.append("sides " + id); return sides.filter { $0.key != id } }
 m.onJoin = { got.append("join \($0) \($1)") }
 func over(_ i: Int, _ x: CGFloat) -> NSPoint { NSPoint(x: tile(i).x + x, y: tile(i).y) }
+/// As the window server draws this one window of our own. `cacheDisplay` would ignore which tile is in front.
 func shot(_ name: String) {
-    let v = window.contentView!, rep = v.bitmapImageRepForCachingDisplay(in: v.bounds)!
-    v.cacheDisplay(in: v.bounds, to: rep)
-    try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "build/samples/\(name).png"))
+    typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+    guard let s = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage"),
+          let image = unsafeBitCast(s, to: Capture.self)(.null, 8, UInt32(window.windowNumber), 1)?.takeRetainedValue() else { print("no picture for", name); return }
+    try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "build/samples/\(name).png"))
 }
+/// Of a dragged tile, a little above its icon.
+func brightness(_ p: NSPoint) -> CGFloat { pixel(NSPoint(x: p.x, y: p.y + 62)).usingColorSpace(.deviceRGB)?.brightnessComponent ?? -1 }
 /// The colour in the middle of a place of the row: is a tile there, and is it lit?
 func pixel(_ p: NSPoint) -> NSColor {
     let v = window.contentView!, rep = v.bitmapImageRepForCachingDisplay(in: v.bounds)!
@@ -140,10 +144,13 @@ send(.leftMouseUp, over(2, 40)); spin(0.3)
 expect("dropping there joins and keeps the order", got == ["join a c"] && m.join == nil && !m.isFrozen && m.tiles.map(\.id) == ["a", "b", "c", "d"])
 send(.leftMouseDown, tile(0)); send(.leftMouseDragged, over(1, 40)); spin(0.2); send(.leftMouseDragged, over(1, 70)); expect("the far edge puts it out", m.join == nil)
 spin(0.3); shot("overview-drag-between"); got = []
+// Where a covers c, a's own dark backing shows, not c's light card through it.
+let alone = brightness(over(1, 0)), both = brightness(over(1, 130))
+expect("the dragged tile is in front, and nothing shows through", abs(alone - both) < 0.03)
 send(.leftMouseUp, over(1, 70)); spin(0.2); expect("a drop there reorders", got == ["order bacd"])
 send(.leftMouseDown, tile(0)); send(.leftMouseDragged, over(2, 10)); send(.leftMouseUp, over(2, 10)); expect("a quick drop on a tile reorders as before", got == ["sides a", "order bcad"])
 send(.leftMouseDown, tile(3)); send(.leftMouseDragged, over(2, -10)); send(.leftMouseUp, over(2, -10)); expect("and to the left", got == ["sides d", "order abdc"])
-send(.leftMouseDown, tile(0)); send(.leftMouseDragged, tile(1)); spin(0.2); send(.leftMouseDragged, below); expect("going down puts it out", m.join == nil)
+send(.leftMouseDown, tile(0)); send(.leftMouseDragged, tile(1)); spin(0.2); send(.leftMouseDragged, below); expect("going down puts it out", m.join == nil); spin(0.3); shot("overview-drag-down")
 send(.leftMouseUp, below); expect("and still leaves full screen", got == ["lower a"]); spin(0.3)
 m.joinSides = { _ in [:] }
 send(.leftMouseDown, tile(0)); send(.leftMouseDragged, tile(2)); spin(0.3); expect("where nothing can be joined, nothing lights up", m.join == nil)
