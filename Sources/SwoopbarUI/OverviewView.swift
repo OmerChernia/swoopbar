@@ -265,8 +265,6 @@ public final class OverviewModel: ObservableObject {
         }
         onFullScreen(id, window, gap)
     }
-    /// It is full screen, and its real tile takes the place.
-    public func land() { carry = nil }
     /// The app goes back down; nothing was changed.
     public func carryBack(_ notice: Notice? = nil) {
         self.notice = notice

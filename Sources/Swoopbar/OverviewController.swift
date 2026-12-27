@@ -243,16 +243,12 @@ final class OverviewController: UsesServices {
                 if maker.isCancelled { return }
                 await maker.finish(on: space, pid: pid)
                 if maker.isCancelled { return }
-                // The overview stays: the next thing may well be to join it to another app. The tile is where it was dropped.
-                m.isTravelling = true
-                m.land()
-                fill(NSScreen.with(uuid: display) ?? screen)
-                await maker.pause(0.45)
-                guard overview.isOpen else { return }
-                overview.takeKeyboard()
-                m.isTravelling = false
-                m.uncover()
-                services.refreshPictures(spaces.snapshot(display: display))
+                // Opaque until macOS is done with its own animation, then straight to the app.
+                await maker.pause(0.35)
+                guard overview.isOpen, !maker.isCancelled else { return }
+                overviewTimer?.invalidate(); overviewTimer = nil; raiser.forget()
+                _ = trip.close(cancelled: false)
+                overview.hide("full screen made")
                 return
             }
             guard overview.isOpen, m.isBusy else { return }
