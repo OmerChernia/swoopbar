@@ -281,12 +281,40 @@ final class OverviewController: UsesServices {
             switch o {
             case .joined(let space):
                 services.placePair(pair, at: tile, on: display)
-                return spaces.snapshot(display: display).current?.id == space ? .leave : .stay(nil)
+                let there = await settle(on: space)
+                log.write("after the join: on its Space \(there), dragged one \(half(of: a, on: display))")
+                return there ? .leave : .stay(nil)
             case .cancelled: return .stay(nil)
             case .failed(_, asBefore: true): return .stay(.init("macOS did not join them. Nothing was changed."))
             case .failed: return .stay(.init("macOS did not join them. The order of your screens may have changed."))
             }
         }
+    }
+    /// Leaving Mission Control, macOS may go back to the Space where it was opened. That one is gone by then, and the desktop is what remains.
+    @MainActor private func settle(on space: Int) async -> Bool {
+        var still = 0
+        for n in 1...40 {
+            still = spaces.snapshot(display: display).current?.id == space ? still + 1 : 0
+            if still >= 4 { return true }
+            if still == 0, n % 10 == 0 {
+                log.write("macOS left the shared Space, going there again")
+                await withCheckedContinuation { c in
+                    var c: CheckedContinuation<Void, Never>? = c
+                    let go = { c?.resume(); c = nil }
+                    jumper.visit(space, on: display) { _ in go() }
+                    // If something else cancels the visit, it never answers.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1) { go() }
+                }
+            }
+            await maker.pause(0.04)
+        }
+        return false
+    }
+    /// For the log.
+    private func half(of w: PairWindow, on display: String) -> String {
+        guard let b = (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(w.id)) as? [[String: Any]])?.first?[kCGWindowBounds as String] as? [String: Double],
+              let x = b["X"], let width = b["Width"], let screen = NSScreen.with(uuid: display) else { return "?" }
+        return x + width / 2 < screen.frame.midX ? "left" : "right"
     }
     private func splitPair(_ id: String) {
         guard let s = readyToMerge(), let apps = place(id, s)?.apps, apps.count == 2, let a = apps[0].window, let b = apps[1].window else { return }
