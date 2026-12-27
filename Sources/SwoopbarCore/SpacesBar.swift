@@ -67,14 +67,28 @@ public enum SpacesBar {
         return now.indices.contains(b) && now[b].box.covers(x: x) ? nil : "not on the other thumbnail"
     }
 
-    /// The way of the pointer: a small first step, so that macOS sees a drag, then on to the middle of the other thumbnail. Longer ways take more steps.
-    public static func path(from a: Box, to b: Box) -> [Point] {
-        let start = a.middle, end = b.middle, from = follow(start, to: end, limit: 8)
-        let far = max(0, abs(end.x - start.x) / max(1, a.width) - 1.1), steps = min(120, 45 + Int(far * 12))
-        return [from] + (1...steps).map { i in
-            let t = Double(i) / Double(steps), s = t * t * (3 - 2 * t)
-            return .init(x: from.x + (end.x - from.x) * s, y: from.y + (end.y - from.y) * s)
+    /// Where to let go: over the half that the app shall get.
+    public static func spot(_ b: Box, _ side: PairSide) -> Point { .init(x: b.middle.x + b.width * (side == .left ? -0.25 : 0.25), y: b.middle.y) }
+    /// The way of the pointer: a small first step, so that macOS sees a drag, then on to its half of the other thumbnail. If that is the
+    /// far half, it passes the thumbnail and comes back from that side. Longer ways take more steps.
+    public static func path(from a: Box, to b: Box, side: PairSide, steps least: Int = 45) -> [Point] {
+        let start = a.middle, end = spot(b, side), from = follow(start, to: end, limit: 8)
+        func leg(_ p: Point, _ q: Point, _ steps: Int) -> [Point] {
+            (1...steps).map { i in
+                let t = Double(i) / Double(steps), s = t * t * (3 - 2 * t)
+                return .init(x: p.x + (q.x - p.x) * s, y: p.y + (q.y - p.y) * s)
+            }
         }
+        func steps(_ q: Point) -> Int { min(120, least + Int(max(0, abs(q.x - start.x) / max(1, a.width) - 1.1) * 12)) }
+        let natural: PairSide = start.x > b.middle.x ? .right : .left
+        guard side != natural else { return [from] + leg(from, end, steps(end)) }
+        let past = Point(x: b.middle.x + b.width * (side == .left ? -0.7 : 0.7), y: b.middle.y)
+        return [from] + leg(from, past, steps(past)) + leg(past, end, max(10, least / 3))
+    }
+    /// macOS names a thumbnail after both apps while it would join them. True if `first` comes before `second` there, nil if that cannot be told.
+    public static func isNamedFirst(_ first: String, before second: String, in name: String) -> Bool? {
+        guard !first.isEmpty, !second.isEmpty, first != second, let a = name.range(of: first), let b = name.range(of: second), a.lowerBound != b.lowerBound else { return nil }
+        return a.lowerBound < b.lowerBound
     }
     /// One step after a thumbnail that made room, never longer than `limit`.
     public static func follow(_ p: Point, to end: Point, limit: Double) -> Point {

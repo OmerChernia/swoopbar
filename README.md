@@ -77,9 +77,9 @@ again, unless you [sign the app yourself](#build).
 - **The bar.** Shows what is full screen now, plus the desktop. Apps keep the order you give them.
 - **The overview.** A short click, or a three-finger tap, shows everything that is open. Drag sideways to reorder,
   drag up to make a window full screen, drag down to leave full screen.
-- **Two apps on one screen.** In the overview, drag an app onto the middle of another one. Swoopbar opens Mission Control behind the
+- **Two apps on one screen.** In the overview, drag an app onto the half of another one where you want it. Swoopbar opens Mission Control behind the
   overview and drags one thumbnail onto the other for you, which takes a few seconds. For that time it holds the pointer; a click stops it.
-  The button with two arrows on a shared tile gives each app its own screen again.
+  An app that is not full screen yet becomes so first. **Split** on a shared tile gives each app its own screen again.
 - **Close and minimise.** Point at an app or a window for its buttons, or click it with the wheel to close it.
   Closing presses the window's own red button, so apps still ask about unsaved work.
 - **Instant jumps** (optional). Skips the macOS slide between Spaces.
@@ -198,8 +198,8 @@ control permission for your terminal. `--record-touches <file>` saves 75 seconds
 
 - On macOS 26, without the control permission, or when an instant jump fails, the jump uses the macOS slide.
 - A window that has no full screen of its own cannot be dragged up.
-- Only two apps that each fill a screen on the same display can be joined, and only if both show in Mission Control's row without scrolling.
-  macOS chooses the sides. This was tried on macOS 27; where Mission Control does not allow it, nothing is changed.
+- An app can be joined to one that fills a screen on the same display, and only if both show in Mission Control's row without scrolling.
+  This was tried on macOS 27; where Mission Control does not allow it, nothing is changed.
 - Some windows forbid pictures. Their tiles keep the colour.
 - A tile stands for an app. If an app has several full-screen windows, you cannot choose which one yet.
 

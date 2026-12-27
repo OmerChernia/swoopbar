@@ -172,22 +172,33 @@ final class JumpTest: NSObject, NSApplicationDelegate {
         func at(_ x: PairWindow) -> Int { state.here?.spaces.firstIndex { $0.windows.contains { $0.id == x.id } } ?? -1 }
         func others() -> [Int] { let mine = Set(w.map(\.id)); return state.here?.spaces.filter { s in !s.windows.contains { mine.contains($0.id) } }.map(\.id) ?? [] }
         let before = others()
-        func round(_ name: String, _ a: PairWindow, _ b: PairWindow) async throws {
-            if now - began > 60 { note("no time left for \(name)"); return }
+        func round(_ name: String, _ a: PairWindow, _ b: PairWindow, _ side: PairSide, _ pace: SpacesJoiner.Pace, fromDesktop: Bool = false) async throws {
+            if now - began > 62 { note("no time left for \(name)"); return }
             cover.place(screen.frame, reason: "cover", takesKeyboard: false)
             cover.model.startMerging(["test"], "Test: joining two windows of its own")
             cover.letThrough(true)
             try await pause(0.3, true)
             var looks = 0, gaps = 0
             let watch = Task { @MainActor in while !Task.isCancelled { looks += 1; if !Self.isOnTop(cover.window) { gaps += 1 }; try? await Task.sleep(nanoseconds: 30_000_000) } }
+            defer { watch.cancel() }
+            let t = now
+            if fromDesktop {
+                // As from the lower row of the overview.
+                guard case .done(let own) = await maker.make(.init(pid: a.pid, window: a.id, element: nil)) else { note("\(name): no full screen"); return }
+                _ = await maker.wait(1.5) { self.state.current?.id == own }
+                await maker.pause(0.6)
+                note("\(name): full screen after \(Int((now - t) * 1000))")
+            }
             guard let j = SpacesJoiner(spaces: spaces, display: state.display) else { return }
-            let i = at(a), k = at(b), t = now, o = await j.join(a, to: b)
+            j.pace = pace
+            let i = at(a), k = at(b), o = await j.join(a, to: b, side: side)
             inputFrom = now
-            watch.cancel()
-            let info = (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(a.id)) as? [[String: Any]])?.first?[kCGWindowBounds as String] as? [String: Double]
-            note("\(name) \(i)->\(k): \(o) ms=\(Int((now - t) * 1000))\(j.stages) | dragged window x \(Int(info?["X"] ?? -1)) width \(Int(info?["Width"] ?? -1)), expected \(SpacesBar.side(from: i, to: k)) | cover: \(looks) looks, \(gaps) not on top | others kept \(others() == before)")
-            if case .joined = o {
-                let world = PairSplitter(maker: maker, spaces: spaces, display: state.display), t = now
+            note("\(name) \(i)->\(k), usual side \(SpacesBar.side(from: i, to: k)): \(o) ms=\(Int((now - t) * 1000))\(j.stages) | cover: \(looks) looks, \(gaps) not on top | others kept \(others() == before)")
+            if case .joined(let shared) = o {
+                var seen: [Int] = []
+                for _ in 0..<25 { let c = state.current?.id ?? 0; if seen.last != c { seen.append(c) }; try? await Task.sleep(nanoseconds: 40_000_000) }
+                note("after it: on \(seen), shared \(shared)")
+                let world = PairSplitter(maker: maker, spaces: spaces, display: state.display, pair: [a, b]), t = now
                 let r = await PairMaker.split(a, b, in: world)
                 note("split: \(r) ms=\(Int((now - t) * 1000))\(world.stages) | others kept \(others() == before), places \(w.map(at))")
             }
@@ -196,13 +207,18 @@ final class JumpTest: NSObject, NSApplicationDelegate {
             try await pause(0.8, false)
         }
         note("places \(w.map(at))")
-        // The last one made is the nearest to the desktop.
-        let row = w.sorted { at($0) < at($1) }
-        try await round("neighbours, to the left", row[1], row[0])
-        let row2 = w.sorted { at($0) < at($1) }
-        try await round("across one, to the left", row2[2], row2[0])
-        let row3 = w.sorted { at($0) < at($1) }
-        try await round("across one, to the right", row3[0], row3[2])
+        func row() -> [PairWindow] { w.sorted { at($0) < at($1) } }
+        var r = row()
+        try await round("neighbours, usual side, quick", r[1], r[0], .right, .quick)
+        r = row()
+        try await round("neighbours, other side", r[1], r[0], .left, .safe)
+        r = row()
+        try await round("across one, other side", r[0], r[2], .right, .safe)
+        r = row()
+        let down = await maker.perform(.leaveFullScreen, .init(pid: r[2].pid, window: r[2].id, element: nil, fullScreenSpace: state.here?.spaces.first { $0.windows.contains { $0.id == r[2].id } }?.id))
+        note("one back to the desktop: \(down)")
+        try await pause(0.6, false)
+        try await round("from the desktop, left", r[2], r[0], .left, .safe, fromDesktop: true)
     }
     /// Above every window of the Dock and the window manager, and really on the screen.
     private static func isOnTop(_ w: NSWindow) -> Bool {

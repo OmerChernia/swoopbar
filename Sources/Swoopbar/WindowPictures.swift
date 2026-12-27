@@ -4,7 +4,11 @@ import SwoopbarCore
 import SwoopbarUI
 
 /// A tile's picture. The same app may have a window on each display, and a pair has a picture of each app.
-struct PictureKey: Hashable { let display, tile: String; var app: String? = nil }
+struct PictureKey: Hashable {
+    let display, tile: String
+    var app: String? = nil
+    var owner: String { app ?? tile }
+}
 
 /// Small still pictures of windows for the tiles. In memory only: never written to disk, no sound, no video. The log gets counts only.
 /// Does nothing until the user chose the picture view and macOS allows Screen Recording.
@@ -38,7 +42,8 @@ final class WindowPictures {
     private let queue = DispatchQueue(label: "swoopbar.pictures", qos: .utility)
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
-    func picture(_ id: PictureKey) -> NSImage? { isOn ? pictures[id] : nil }
+    /// Until a tile has a picture of its own, that of the same app from before it joined or left a pair.
+    func picture(_ id: PictureKey) -> NSImage? { isOn ? pictures[id] ?? pictures.first { $0.key.display == id.display && $0.key.owner == id.owner }?.value : nil }
 
     /// Whether pictures may be taken now. Logs the permission when it is first read and when it changes.
     private func isReady() -> Bool {
@@ -55,6 +60,7 @@ final class WindowPictures {
     func refresh(_ windows: [(id: PictureKey, window: Int)], displays: [String], atMostEvery seconds: TimeInterval = 2) {
         guard isReady() else { return }
         let alive = Set(windows.map(\.id) + displays.map { PictureKey(display: $0, tile: AppID.desktop) })
+        for id in alive where pictures[id] == nil { pictures[id] = picture(id) }
         pictures = pictures.filter { alive.contains($0.key) }
         generation += 1
         let g = generation

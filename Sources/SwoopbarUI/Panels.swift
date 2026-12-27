@@ -208,5 +208,6 @@ public final class OverviewPanel {
         model.isReordering = false
         model.isTravelling = false
         model.finishWorking()
+        model.uncover()
     }
 }

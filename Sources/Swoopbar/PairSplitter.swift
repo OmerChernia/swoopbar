@@ -3,13 +3,14 @@ import SwoopbarCore
 
 /// The steps of `PairMaker` on real windows, through Accessibility.
 @MainActor final class PairSplitter: PairWorld {
-    private let maker: FullScreenMaker, spaces: SpaceReader, display: String?
+    private let maker: FullScreenMaker, spaces: SpaceReader, display: String?, pair: [PairWindow]
     private let startCancels: Int
     /// Milliseconds to each stage, for the log.
     private(set) var stages = ""
     private let began = ProcessInfo.processInfo.systemUptime
 
-    init(maker: FullScreenMaker, spaces: SpaceReader, display: String?) {
+    init(maker: FullScreenMaker, spaces: SpaceReader, display: String?, pair: [PairWindow]) {
+        self.pair = pair
         self.maker = maker; self.spaces = spaces; self.display = display
         startCancels = maker.cancels
     }
@@ -30,6 +31,9 @@ import SwoopbarCore
         stage("left")
         guard case .done = o else { return false }
         await maker.pause(0.35)          // macOS still moves things
+        // The other one grows to the whole screen by itself, some apps later than others. Taking it out and back in costs far more.
+        let other = pair.filter { $0 != w && isFullScreen($0) }
+        if !other.isEmpty { _ = await maker.wait(0.9) { other.allSatisfy(self.fillsScreen) }; stage("grown(\(other.allSatisfy(fillsScreen)))") }
         return true
     }
     func enter(_ w: PairWindow) async -> Bool {

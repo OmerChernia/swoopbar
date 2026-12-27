@@ -86,7 +86,8 @@ for dark in [true, false] {
     o.offersJoining = true
     render(OverviewView(model: o), "overview-join" + (dark ? "" : "-light"), CGSize(width: 1800, height: 420), dark: dark, colors: dark ? green : light)
     o.finishWorking()
-    o.startMerging(["com.apple.Notes", "com.apple.Safari"], "Joining both apps on one screen…  Click to stop.")
+    o.tiles = pictured
+    o.startJoining("com.apple.Safari", to: "com.apple.Notes", .right, "Joining both apps on one screen…  Click to stop.")
     render(OverviewView(model: o), "overview-joining" + (dark ? "" : "-light"), CGSize(width: 1800, height: 420), dark: dark, colors: dark ? green : light)
 }
 render(strip(splitTiles(pictures: false) + extra, 12, 1440, 0.5), "strip-split-many", CGSize(width: 1440, height: 200), colors: green)

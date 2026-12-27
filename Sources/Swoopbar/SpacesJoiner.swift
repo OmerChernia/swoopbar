@@ -10,6 +10,15 @@ import SwoopbarCore
         /// Nothing was dropped. False if the order of the other Spaces may have changed.
         case failed(String, asBefore: Bool)
     }
+    /// How long the drag rests and travels. `safe` is what worked in every test so far.
+    struct Pace {
+        var hover = 0.35, press = 0.35, steps = 45
+        static let safe = Pace(), quick = Pace(hover: 0.12, press: 0.18, steps: 24)
+    }
+    var pace = Pace.safe
+    /// The half that the dragged window really got.
+    private(set) var landed: PairSide?
+    private var side = PairSide.right
     private struct Failed: Error { let why: String }
     private struct Cancelled: Error {}
 
@@ -164,7 +173,8 @@ import SwoopbarCore
         spaces.snapshot(display: display).all.flatMap(\.spaces).first { s in [a, b].allSatisfy { w in s.windows.contains { $0.id == w.id } } }?.id
     }
 
-    func join(_ a: PairWindow, to b: PairWindow) async -> Outcome {
+    func join(_ a: PairWindow, to b: PairWindow, side: PairSide) async -> Outcome {
+        self.side = side
         guard let toggle = Self.toggle else { return .failed("no way to open Mission Control", asBefore: true) }
         // The button that dropped the tile comes up first.
         for _ in 0..<50 where Self.buttonIsDown { await pause(0.02) }
@@ -188,6 +198,8 @@ import SwoopbarCore
             guard let space = shared(a, b) else { throw Failed(why: "dropped, still two Spaces") }
             stage("joined")
             await go(to: space)
+            landed = half(a)
+            stages += " side(wanted \(side), got \(landed.map { "\($0)" } ?? "?"))"
             if !SpacesBar.othersKept(before, order, except: [sa, sb, space]) { stages += " ORDERCHANGED" }
             return .joined(space: space)
         } catch {
@@ -211,14 +223,14 @@ import SwoopbarCore
 
         let start = CGPoint(SpacesBar.middle(first[i].box))
         post(.mouseMoved, CGPoint(x: start.x, y: start.y - 6)); await pause(0.05)
-        post(.mouseMoved, start); await pause(0.35); try await arrive()
+        post(.mouseMoved, start); await pause(pace.hover); try await arrive()
         // It could have grown or moved when the pointer came.
         guard let again = row(await read()), again.count == first.count, again[i] == first[i], !Self.buttonIsDown else { throw Failed(why: "the thumbnail moved") }
         try check()
         post(.leftMouseDown, start)
         do {
-            await pause(0.35)
-            for p in SpacesBar.path(from: first[i].box, to: first[j].box) { try check(); post(.leftMouseDragged, CGPoint(p)); await pause(0.016) }
+            await pause(pace.press)
+            for p in SpacesBar.path(from: first[i].box, to: first[j].box, side: side, steps: pace.steps) { try check(); post(.leftMouseDragged, CGPoint(p)); await pause(0.016) }
             stage("there")
             try await rest(on: sb, dragging: sa, before: names, pair: (i, j))
             post(.leftMouseUp, pointer ?? start)
@@ -242,7 +254,7 @@ import SwoopbarCore
             let ids = order
             guard let thumbnails = row(await read()) else { throw Failed(why: "the bar was gone before the drop") }
             guard let p = pointer, let a = ids.firstIndex(of: sa), let b = ids.firstIndex(of: sb), thumbnails.indices.contains(b) else { throw Failed(why: "a Space is gone") }
-            let at = SpacesBar.Point(x: p.x, y: p.y), aim = SpacesBar.middle(thumbnails[b].box), next = SpacesBar.follow(at, to: aim, limit: 24)
+            let at = SpacesBar.Point(x: p.x, y: p.y), aim = SpacesBar.spot(thumbnails[b].box, side), next = SpacesBar.follow(at, to: aim, limit: 24)
             let away = abs(aim.x - at.x) > 3
             if away { moved += 1; good = 0 }
             // One point to and fro, as a resting hand does.
@@ -254,7 +266,8 @@ import SwoopbarCore
                 good = no == nil && offered ? good + 1 : 0
                 if good >= 3 {
                     try await arrive()
-                    stages += " followed(\(moved))"
+                    let said = SpacesBar.isNamedFirst(before[pair.0], before: before[pair.1], in: thumbnails[b].name)
+                    stages += " followed(\(moved)) named(\(said.map { $0 ? "dragged first" : "dragged second" } ?? "?"))"
                     return
                 }
             }
@@ -271,9 +284,14 @@ import SwoopbarCore
         }
         for _ in 0..<30 { if await read() == nil { break }; await pause(0.04) }
         _ = await close()
-        // macOS's own animation goes on for a moment.
-        await pause(0.4)
+        // macOS's own animation goes on for a moment. The caller waits a little more until the Space stays.
+        await pause(0.25)
         stage("left")
+    }
+    private func half(_ w: PairWindow) -> PairSide? {
+        guard let b = (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(w.id)) as? [[String: Any]])?.first?[kCGWindowBounds as String] as? [String: Double],
+              let x = b["X"], let width = b["Width"], width < bounds.width * 0.95 else { return nil }
+        return x + width / 2 < bounds.x + bounds.width / 2 ? .left : .right
     }
 }
 

@@ -57,12 +57,17 @@ import Testing
 
     @Test func theWay() {
         let a = SpacesBar.Box(x: 900, y: 20, width: 190, height: 129), b = SpacesBar.Box(x: 708, y: 20, width: 190, height: 129), far = SpacesBar.Box(x: 2436, y: 20, width: 190, height: 129)
-        let near = SpacesBar.path(from: a, to: b), long = SpacesBar.path(from: a, to: far)
-        #expect(near.first == .init(x: 987, y: 84.5) && near.last == SpacesBar.middle(b) && near.count == 46)
-        #expect(long.last == SpacesBar.middle(far) && long.count > near.count && long.count <= 121)
+        let near = SpacesBar.path(from: a, to: b, side: .right), long = SpacesBar.path(from: a, to: far, side: .left)
+        #expect(near.first == .init(x: 987, y: 84.5) && near.last == SpacesBar.spot(b, .right) && near.count == 46)
+        #expect(long.last == SpacesBar.spot(far, .left) && long.count > near.count && long.count <= 121)
         #expect(zip(near, near.dropFirst()).allSatisfy { $0.x > $1.x } && zip(long, long.dropFirst()).allSatisfy { $0.x < $1.x })
         // Never a jump over a whole thumbnail.
         #expect(zip(long, long.dropFirst()).allSatisfy { $1.x - $0.x < 95 })
+        // The other half: past it, and back from that side.
+        let round = SpacesBar.path(from: a, to: b, side: .left), least = round.map(\.x).min()!
+        #expect(round.last == SpacesBar.spot(b, .left) && least < b.x && least > b.x - b.width / 2 && round.last!.x > least)
+        #expect(SpacesBar.isNamedFirst("PairA", before: "PairB", in: "PairA and PairB") == true && SpacesBar.isNamedFirst("PairA", before: "PairB", in: "PairB & PairA") == false)
+        #expect(SpacesBar.isNamedFirst("PairA", before: "PairB", in: "PairA") == nil && SpacesBar.isNamedFirst("", before: "x", in: "x") == nil)
         #expect(SpacesBar.follow(.init(x: 0, y: 0), to: .init(x: 30, y: 40), limit: 10) == .init(x: 6, y: 8) && SpacesBar.follow(.init(x: 3, y: 4), to: .init(x: 3, y: 4), limit: 10) == .init(x: 3, y: 4))
     }
     /// As seen in a join by hand: dragged past three others, whose order stayed.

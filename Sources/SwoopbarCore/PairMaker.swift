@@ -76,6 +76,25 @@ public enum JoinAim {
         if to == from { while to > 0, at <= Double(to - 1) * pitch + tile * (1 - far(to - 1)) { to -= 1 } }
         return to
     }
+    /// For a tile from below, which opens a gap in the row. `tile` is the width as drawn now, `open` the gap that is open now.
+    /// Over the middle of a tile that can be joined nothing moves; elsewhere the gap goes to the nearest edge.
+    public static func gap(x: Double, count: Int, tile: Double, gap: Double, open: Int?, canJoin: (Int) -> Bool) -> (gap: Int?, target: Int?) {
+        guard count > 0, tile > 0 else { return (0, nil) }
+        let pitch = tile + gap, slots = count + (open == nil ? 0 : 1), at = x + (Double(slots) * pitch - gap) / 2
+        guard at >= 0 else { return (0, nil) }
+        let slot = Int(at / pitch), part = (at - Double(slot) * pitch) / tile
+        guard slot < slots else { return (count, nil) }
+        if slot == open { return (open, nil) }
+        let i = open.map { slot > $0 ? slot - 1 : slot } ?? slot
+        if canJoin(i), (edge...(1 - edge)).contains(part) { return (open, i) }
+        return (part < 0.5 ? i : i + 1, nil)
+    }
+    /// The half under the pointer. Around the middle the last one stays, so that the mark does not flicker.
+    public static func side(x: Double, tile i: Int, slots: Int, tile: Double, gap: Double, last: PairSide?) -> PairSide {
+        let pitch = tile + gap, middle = Double(i) * pitch + tile / 2 - (Double(slots) * pitch - gap) / 2
+        if let last, abs(x - middle) < tile * 0.05 { return last }
+        return x < middle ? .left : .right
+    }
     /// A pair takes no third app, and the desktop takes none at all.
     public static func canJoin(_ moving: String, _ tile: String) -> Bool {
         moving != tile && ![moving, tile].contains { $0 == AppID.desktop || TileID.isPair($0) }

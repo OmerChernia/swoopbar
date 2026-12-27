@@ -74,6 +74,27 @@ import Testing
             #expect(from < i ? to < i : to > i, "from \(from) at \(step)")
         } }
     }
+    // Three tiles as above. With a gap at 1 the row is -215...215, and the tiles are in slots 0, 2 and 3.
+    @Test func aTileFromBelowOpensAGapOnlyAtAnEdge() {
+        func at(_ x: Double, _ open: Int?, joins: Bool = true) -> [Int?] { let r = JoinAim.gap(x: x, count: 3, tile: 100, gap: 10, open: open) { _ in joins }; return [r.gap, r.target] }
+        #expect(at(0, nil) == [nil, 1] && at(-110, nil) == [nil, 0] && at(-55, nil) == [1, nil] && at(-45, nil) == [1, nil] && at(45, nil) == [2, nil])
+        #expect(at(-55, 1) == [1, nil] && at(55, 1) == [1, 1] && at(165, 1) == [1, 2] && at(-165, 1) == [1, 0])
+        #expect(at(-500, nil) == [0, nil] && at(500, 1) == [3, nil])
+        // One that cannot be joined makes room at its middle.
+        #expect(at(-1, nil, joins: false) == [1, nil] && at(1, nil, joins: false) == [2, nil])
+    }
+    /// After the row has moved, the same point asks for the same thing: nothing runs away from a hand that rests.
+    @Test func theRowComesToRest() {
+        for joins in [true, false] { for open in [nil, 0, 1, 2, 3, 4, 5] as [Int?] { for x in -400...400 {
+            func next(_ g: Int?) -> (gap: Int?, target: Int?) { JoinAim.gap(x: Double(x), count: 5, tile: 100, gap: 10, open: g) { _ in joins } }
+            let one = next(open), two = next(one.gap), three = next(two.gap)
+            #expect(two.gap == three.gap && two.target == three.target, "\(joins) \(String(describing: open)) \(x)")
+        } } }
+    }
+    @Test func theHalfUnderThePointer() {
+        func side(_ x: Double, _ last: PairSide? = nil) -> PairSide { JoinAim.side(x: x, tile: 1, slots: 3, tile: 100, gap: 10, last: last) }
+        #expect(side(-20) == .left && side(20) == .right && side(3, .left) == .left && side(-3, .right) == .right && side(8, .left) == .right)
+    }
     @Test func whoMayJoin() {
         let pair = TileID.of(["a", "b"])!
         #expect(JoinAim.canJoin("a", "b") && !JoinAim.canJoin("a", "a") && !JoinAim.canJoin("c", pair) && !JoinAim.canJoin(pair, "c"))

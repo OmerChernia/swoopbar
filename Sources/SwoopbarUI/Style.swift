@@ -89,6 +89,8 @@ struct BehindWindowBlur: NSViewRepresentable {
 /// which a panel of a background app may not be.
 struct MouseArea: NSViewRepresentable {
     var onHover: (Bool) -> Void = { _ in }
+    /// The place from the left edge, 0 to 1, at every move.
+    var onMove: ((CGFloat) -> Void)?
     var onPress: (Bool) -> Void = { _ in }
     var onClick: () -> Void = {}
     var onRightClick: (() -> Void)?
@@ -116,8 +118,8 @@ struct MouseArea: NSViewRepresentable {
         }
         /// Entering is told at every move: the model may have cleared its mark meanwhile, after a drop for example.
         private func hover(_ on: Bool) { if on || inside { inside = on; area.onHover(on) } }
-        override func mouseEntered(with event: NSEvent) { hover(true) }
-        override func mouseMoved(with event: NSEvent) { hover(true) }       // the pointer was already here when the panel opened
+        override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
+        override func mouseMoved(with event: NSEvent) { area.onMove?(convert(event.locationInWindow, from: nil).x / max(1, bounds.width)); hover(true) }       // the pointer was already here when the panel opened
         override func mouseExited(with event: NSEvent) { hover(false) }
 
         override func mouseDown(with event: NSEvent) {
