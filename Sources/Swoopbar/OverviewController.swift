@@ -228,7 +228,6 @@ final class OverviewController: UsesServices {
         let target = FullScreenMaker.Target(pid: pid, window: window == nil ? frontWindows[id] : nil, element: element)
         let wanted = TileOrder.inserting(id, at: gap, into: m.tiles.map(\.id))
         jumper.cancelPending()
-        guard let screen = NSScreen.with(uuid: display) ?? .underCursor else { m.carryBack(); return }
         trip.travelled()
         m.cover()
         Task { @MainActor in
