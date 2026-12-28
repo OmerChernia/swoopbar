@@ -79,34 +79,4 @@ import Testing
         #expect(SpacesBar.othersKept(before, after, except: [1197, 1201]))
         #expect(!SpacesBar.othersKept(before, [4, 1197, 29, 1118, 524, 114], except: [1197, 1201]) && !SpacesBar.othersKept(before, [4, 1197, 1118, 29, 524], except: [1197, 1201]))
     }
-
-    // MARK: To another display
-
-    private let left = SpacesBar.Box(x: -1680, y: -91, width: 1680, height: 1050)
-    private func isOn(_ p: SpacesBar.Point, _ d: SpacesBar.Box) -> Bool { p.x >= d.x && p.x < d.x + d.width && p.y >= d.y && p.y < d.y + d.height }
-    @Test func theWayNeverLeavesTheDisplays() throws {
-        let above = SpacesBar.Box(x: 600, y: -1080, width: 1920, height: 1080)
-        for (a, b) in [(display, left), (left, display), (display, above), (above, display)] {
-            for from in [0.05, 0.5, 0.95] { for to in [0.05, 0.5, 0.95] {
-                let p = SpacesBar.Point(x: a.x + a.width * from, y: a.y + 70), q = SpacesBar.Point(x: b.x + b.width * to, y: b.y + 60)
-                let way = try #require(SpacesBar.way(from: p, on: a, to: q, on: b))
-                #expect(way.last == q && way.allSatisfy { isOn($0, a) || isOn($0, b) } && way.count < 35)
-            } }
-        }
-        #expect(SpacesBar.way(from: .init(x: 10, y: 10), on: display, to: .init(x: 5000, y: 10), on: .init(x: 4000, y: 0, width: 1920, height: 1080)) == nil)
-    }
-    @Test func itLandsBesideTheRowAndNeverOnAThumbnail() throws {
-        let row = try #require(SpacesBar.row(raw(ten), in: display)), p = try #require(SpacesBar.landing(row, in: display))
-        #expect(!row.contains { $0.box.covers(x: p.x, margin: 12) } && p.x < display.width - 100 && p.y == 77)
-        let full = SpacesBar.Thumbnail(name: "x", box: .init(x: 2700, y: 10, width: 190, height: 129))
-        #expect(SpacesBar.landing([full], in: display) == nil && SpacesBar.landing([], in: display) == nil)
-    }
-    @Test func onlyTheDraggedOneMayComeToTheOtherBar() throws {
-        let was = ["Desktop", "Mail", "Mail"]
-        func now(_ n: [String]) -> [SpacesBar.Thumbnail] { n.enumerated().map { .init(name: $1, box: .init(x: Double($0) * 200, y: 10, width: 190, height: 129)) } }
-        #expect(SpacesBar.residents(was, in: now(was))?.count == 3)
-        #expect(try #require(SpacesBar.residents(was, in: now(was + ["PairA"]))).last?.box.x == 400)
-        #expect(SpacesBar.residents(was, in: now(["Desktop", "PairA", "Mail", "Mail"]))?.map(\.box.x) == [0, 400, 600])
-        for bad in [["Desktop", "Mail"], ["Desktop", "Mail", "Mail and PairA"], ["Mail", "Desktop", "Mail"], was + ["a", "b"]] { #expect(SpacesBar.residents(was, in: now(bad)) == nil) }
-    }
 }

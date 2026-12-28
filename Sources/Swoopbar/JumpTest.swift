@@ -23,7 +23,7 @@ final class JumpTest: NSObject, NSApplicationDelegate {
                     if CommandLine.arguments.contains("--jump-test") { try await all() }
                     if CommandLine.arguments.contains("--join-dry") { dryJoin() } else if CommandLine.arguments.contains("--join-test") { try await join() }
                     else if CommandLine.arguments.contains("--move-test") { try await move() }
-                    else if CommandLine.arguments.contains("--carry-test") { try await carry() }
+                    else if CommandLine.arguments.contains("--direct-test") { try await direct() }
                     else if CommandLine.arguments.contains("--panel-test") { try await panel() } else { try await windows() }
                 } catch { note("STOPPED: \((error as? Stop)?.why ?? "\(error)")") }
                 closeTestWindow()
@@ -143,7 +143,7 @@ final class JumpTest: NSObject, NSApplicationDelegate {
             let l = spaces.snapshot(display: d.uuid).all.first { $0.display == d.uuid }
             note("dry: display \((d.uuid ?? "-").prefix(4)) \(d.frame) scale \(d.backingScaleFactor), its own Spaces \(l != nil), showing \(l?.current ?? 0)")
         }
-        dryCarry()
+        note("dry: Space operations: move \(SpaceOperations.canMove), join \(SpaceOperations.canJoin), read back \(SpaceOperations.isReadBack), tiles \(spaces.tiles().count)")
         for n in Self.names { note("dry: \(n) there \(FileManager.default.isExecutableFile(atPath: Self.program(n).path))") }
     }
     private static let names = ["PairA", "PairB", "PairC"]
@@ -274,115 +274,121 @@ final class JumpTest: NSObject, NSApplicationDelegate {
         p.terminate(); try? await pause(1, false)
         for (d, home) in homes { if let home, spaces.snapshot(display: d).all.first(where: { $0.display == d })?.current != home { note("home on \(d.prefix(4)): \(await maker.go(home, on: d))") } }
     }
-    // MARK: A full-screen Space from one display to another, without leaving full screen
+    // MARK: Whole Spaces, moved and joined by a request, with two windows of its own
 
-    private static func box(_ s: NSScreen) -> SpacesBar.Box? {
-        (s.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID).map(CGDisplayBounds).map { .init(x: $0.minX, y: $0.minY, width: $0.width, height: $0.height) }
-    }
-    /// The ways of the pointer between all displays, all their points checked to be on a display. Moves nothing.
-    @MainActor private func dryCarry() {
-        note("dry: direct call there \(SpaceCarrier.isThere), reads back \(SpaceCarrier.isReadBack), carry test \(NSScreen.screens.count > 1 ? "possible" : "needs two displays")")
-        let all = NSScreen.screens.compactMap(Self.box)
-        for (i, a) in all.enumerated() { for (j, b) in all.enumerated() where i != j {
-            for share in [0.2, 0.5, 0.8] {
-                let way = SpacesBar.way(from: .init(x: a.x + a.width * share, y: a.y + 77), on: a, to: .init(x: b.x + b.width - 150, y: b.y + 60), on: b)
-                let off = way?.filter { p in !all.contains { p.x >= $0.x && p.x < $0.x + $0.width && p.y >= $0.y && p.y < $0.y + $0.height } }.count
-                let longest = way.map { w in zip(w, w.dropFirst()).map { hypot($0.x - $1.x, $0.y - $1.y) }.max() ?? 0 }
-                note("dry: way \(i)->\(j) from \(share): \(way?.count ?? 0) steps, \(off ?? -1) off the displays, longest \(Int(longest ?? 0))")
-            }
-        } }
-    }
-    /// One window of its own: moved by a direct call, by its thumbnail, and in the present way, there and back each. Both displays covered.
-    @MainActor private func carry() async throws {
+    /// Both displays covered, about 40 seconds. Mission Control is looked at before the first request and after the last one.
+    @MainActor private func direct() async throws {
         let start = state, homes = start.all.map { ($0.display, $0.current) }
         guard let other = NSScreen.screens.compactMap(\.uuid).first(where: { d in d != start.display && start.all.contains { $0.display == d } }) else { note("needs two displays, each with its own Spaces"); return }
         let maker = FullScreenMaker(spaces: spaces, instant: instant) { true }
         var failure: Error?
-        do { try await carryRounds(maker, start, other) } catch { failure = error }
-        // In every case: the window and its Space go, and both displays show what they showed.
+        do { try await directRounds(maker, start, other) } catch { failure = error }
+        // In every case: the windows and their Spaces go, and both displays show what they showed.
         for p in pairApps where p.isRunning { p.terminate() }
-        try? await pause(1.2, false)
+        try? await pause(1.5, false)
         for (d, home) in homes { if let home, spaces.snapshot(display: d).all.first(where: { $0.display == d })?.current != home { note("home on \(d.prefix(4)): \(await maker.go(home, on: d))") } }
         let end = spaces.snapshot(display: start.display).all
         note("RESTORED: Spaces as before \(end.map { $0.spaces.map(\.id) } == start.all.map { $0.spaces.map(\.id) }), showing as before \(end.map(\.current) == start.all.map(\.current)), Mission Control open \(InstantSpaces.missionControlIsOpen)")
         if let failure { throw failure }
     }
-    @MainActor private func carryRounds(_ maker: FullScreenMaker, _ start: SpaceReader.Snapshot, _ other: String) async throws {
+    @MainActor private func directRounds(_ maker: FullScreenMaker, _ start: SpaceReader.Snapshot, _ other: String) async throws {
         guard let a = NSScreen.with(uuid: start.display), let b = NSScreen.with(uuid: other) else { return }
+        let home = start.display
         try await quiet()
         note("displays \(a.frame), \(b.frame), Spaces \(start.all.map(\.spaces.count))")
-        let p = Process()
-        p.executableURL = Self.program("PairA"); p.arguments = ["--pair-window"]
-        try p.run()
-        pairApps.append(p)
-        try await pause(1.5, true)
-        let pid = p.processIdentifier
-        guard let w = (CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []).first(where: {
-            $0[kCGWindowOwnerPID as String] as? Int32 == pid && Int(($0[kCGWindowBounds as String] as? [String: Double])?["Width"] ?? 0) == 640
-        })?[kCGWindowNumber as String] as? Int else { throw Stop(why: "no test window") }
+        var w: [PairWindow] = []
+        for n in Self.names.prefix(2) {
+            let p = Process()
+            p.executableURL = Self.program(n); p.arguments = ["--pair-window"]
+            try p.run()
+            pairApps.append(p)
+            try await pause(1.3, true)
+            let pid = p.processIdentifier
+            guard let id = (CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []).first(where: {
+                $0[kCGWindowOwnerPID as String] as? Int32 == pid && Int(($0[kCGWindowBounds as String] as? [String: Double])?["Width"] ?? 0) == 640
+            })?[kCGWindowNumber as String] as? Int else { throw Stop(why: "no test window") }
+            w.append(PairWindow(id: id, pid: pid))
+        }
         let covers = [OverviewPanel(), OverviewPanel()]
-        for (c, s) in zip(covers, [a, b]) { c.place(s.frame, reason: "cover", takesKeyboard: false); c.model.startMerging(["test"], "Test: moving one window of its own between the displays"); c.letThrough(true) }
+        for (c, s) in zip(covers, [a, b]) { c.place(s.frame, reason: "cover", takesKeyboard: false); c.model.startMerging(["test"], "Test: moving and joining two windows of its own"); c.letThrough(true) }
         defer { covers.forEach { $0.hide("test over") } }
         try await pause(0.3, true)
-        guard case .done = await maker.make(.init(pid: pid, window: w, element: nil)) else { throw Stop(why: "the test window did not get full screen") }
-        try await pause(0.8, true)
 
-        func all() -> [DisplaySpaces] { spaces.snapshot(display: start.display).all }
-        func at() -> (display: String, space: Int)? { for d in all() { if let s = d.spaces.first(where: { $0.windows.contains { $0.id == w } }) { return (d.display, s.id) } }; return nil }
-        func shown(_ d: String) -> Int? { all().first { $0.display == d }?.current }
-        func rest() -> [[Int]] { all().map { $0.spaces.filter { !$0.windows.contains { $0.id == w } }.map(\.id) } }
-        let before = rest()
-        /// Puts a desktop on the display that has the window, so that its Space is not the one that shows.
-        func aside() async throws {
-            guard let p = at(), shown(p.display) == p.space, let d = all().first(where: { $0.display == p.display })?.spaces.first(where: { $0.kind == .desktop })?.id else { return }
-            guard await maker.go(d, on: p.display) else { throw Stop(why: "no way to the desktop") }
-            try await pause(0.6, true)
+        let mine = Set(w.map(\.id))
+        func all() -> [DisplaySpaces] { spaces.snapshot(display: home).all }
+        func at(_ x: PairWindow) -> (display: String, space: Space, index: Int)? {
+            for d in all() { if let i = d.spaces.firstIndex(where: { $0.windows.contains { $0.id == x.id } }) { return (d.display, d.spaces[i], i) } }
+            return nil
         }
-        /// True if it arrived on the other display, still full screen.
-        func round(_ name: String, _ work: (_ from: (display: String, space: Int), _ to: String) async -> String) async throws -> Bool {
-            if now - began > 48 { note("no time left for \(name)"); return false }
-            guard let from = at() else { throw Stop(why: "the window is on no display") }
-            let to = from.display == start.display ? other : start.display, wasShown = shown(from.display) == from.space, t = now
-            var looks = 0, gaps = 0
-            let watch = Task { @MainActor in while !Task.isCancelled { looks += 1; if !covers.allSatisfy({ Self.isOnTop($0.window) }) { gaps += 1 }; try? await Task.sleep(nanoseconds: 30_000_000) } }
-            let said = await work(from, to), ms = Int((now - t) * 1000)
-            watch.cancel()
+        func rest() -> [[Int]] { all().map { $0.spaces.filter { s in !s.windows.contains { mine.contains($0.id) } }.map(\.id) } }
+        let before = rest()
+        /// After each step: nothing else has changed, or the test ends.
+        func check(_ name: String, _ t: TimeInterval, _ said: String) async throws {
+            let ms = Int((now - t) * 1000), kept = rest() == before, sane = all().allSatisfy { $0.currentSpace != nil }
+            let where_ = w.map { x in at(x).map { "\($0.display == home ? "main" : "other")[\($0.index)] \(WindowMover.bounds(x.id).map { "\(Int($0.minX)) \(Int($0.width))x\(Int($0.height))" } ?? "-")" } ?? "no full screen" }
+            note("\(name): \(said) ms=\(ms) | \(where_.joined(separator: ", ")) | other Spaces kept \(kept), lists sane \(sane), on top \(covers.allSatisfy { Self.isOnTop($0.window) })")
             inputFrom = now
-            for _ in 0..<10 where at() == nil { try? await pause(0.05, false) }
-            let end = at(), moved = end?.display == to, kept = rest() == before, sane = all().allSatisfy { d in d.spaces.contains { $0.id == d.current } }
-            note("\(name) (\(from.display == start.display ? "main to other" : "other to main"), \(wasShown ? "shown" : "not shown")): \(said) ms=\(ms) | moved \(moved), full screen \(end != nil), same Space \(end?.space == from.space), shows there \(end.map { shown($0.display) == $0.space } ?? false) | other Spaces kept \(kept), lists sane \(sane) | covers: \(looks) looks, \(gaps) not on top")
             if !kept || !sane { throw Stop(why: "the other Spaces are not as before") }
             if InstantSpaces.missionControlIsOpen { throw Stop(why: "Mission Control stayed open") }
-            if said.hasPrefix("cancelled") { throw Stop(why: "a click stopped it") }
-            try await pause(0.7, true)
-            return moved
+            if now - began > 55 { throw Stop(why: "time") }
+            try await pause(0.6, true)
         }
-        func direct(_ from: (display: String, space: Int), _ to: String) async -> String {
-            let t = now, count = all().first { $0.display == to }?.spaces.count ?? 0
-            guard SpaceCarrier.move(from.space, to: to, at: count) else { return "not there" }
-            guard await maker.wait(1.5, { at()?.display == to }) else { return "refused" }
-            let there = Int((now - t) * 1000)
-            guard let p = at() else { return "lost" }
-            if shown(to) != p.space { _ = await maker.go(p.space, on: to) }
-            return "moved=\(there) shown=\(Int((now - t) * 1000))"
+        func look(_ name: String) async throws {
+            for (d, n) in [(home, "main"), (other, "other")] {
+                let t = now
+                guard let j = SpacesJoiner(spaces: spaces, display: d) else { continue }
+                try await check("Mission Control \(name), \(n)", t, await j.inspect())
+            }
         }
-        func thumbnail(_ from: (display: String, space: Int), _ to: String) async -> String {
-            guard let j = SpacesJoiner(spaces: spaces, display: from.display) else { return "no display" }
-            let o = await j.carry(window: w, named: "PairA", to: to)
-            return "\(o)\(j.stages)"
+        func carry(_ name: String, _ x: PairWindow, after left: Int? = nil) async throws {
+            guard let p = at(x) else { throw Stop(why: "the window is on no display") }
+            let c = SpaceCarrier(maker: maker, spaces: spaces), t = now, o = await c.carry(p.space.id, from: p.display, to: p.display == home ? other : home, after: left)
+            try await check(name, t, "\(o)\(c.stages), same Space \(at(x)?.space.id == p.space.id)")
+            if o != .done { throw Stop(why: "the whole Space did not move") }
         }
-        func present(_ from: (display: String, space: Int), _ to: String) async -> String {
-            let m = WindowMover(maker: maker, spaces: spaces, window: .init(pid: pid, window: w, element: nil, fullScreenSpace: from.space), id: w, from: from.display, to: to) { $0.order.first(where: $0.desktopIDs.contains) }
-            return "\(await WindowMove.run(fullScreen: true, in: m))\(m.stages)"
+        func join(_ name: String, _ index: Int) async throws {
+            guard let x = at(w[0]), let y = at(w[1]), x.space.id != y.space.id, x.display == y.display, let tile = spaces.tiles().first(where: { $0.window == w[0].id })?.tile else { throw Stop(why: "not two Spaces of one display") }
+            let t = now
+            func isJoined() -> Bool { at(w[0])?.space.id == y.space.id && at(w[1])?.space.id == y.space.id }
+            func oldIsGone() -> Bool { !all().flatMap(\.spaces).contains { $0.id == x.space.id } }
+            guard SpaceOperations.join(tile, into: y.space.id, at: index) else { throw Stop(why: "no such request") }
+            let joined = await maker.wait(1.2, isJoined), ms = Int((now - t) * 1000), gone = await maker.wait(1, oldIsGone)
+            _ = await maker.wait(1) { (WindowMover.bounds(w[0].id) ?? .infinite).width < a.frame.width * 0.95 && (WindowMover.bounds(w[1].id) ?? .infinite).width < a.frame.width * 0.95 }
+            if joined, all().first(where: { $0.display == y.display })?.current != y.space.id { _ = await maker.go(y.space.id, on: y.display) }
+            note("\(name): joined \(joined) after \(ms), its old Space gone \(gone)")
+            if joined, !gone {
+                // An empty Space must not stay: the tile goes back to it.
+                _ = SpaceOperations.join(tile, into: x.space.id, at: 0)
+                let back = await maker.wait(1.2) { at(w[0])?.space.id == x.space.id }
+                note("back to its old Space: \(back)")
+                throw Stop(why: "the old Space stayed")
+            }
+            // The empty Space of ours is not one of the others.
+            try await check(name, t, "joined \(joined), wanted \(index == 0 ? "left" : "right")")
+            if !joined { throw Stop(why: "not joined") }
         }
-        for (name, work) in [("direct call", direct), ("thumbnail", thumbnail)] as [(String, ((display: String, space: Int), String) async -> String)] {
-            try await aside()
-            guard try await round(name, work) else { continue }
-            // Back again, now from the Space that shows. If macOS does not allow that, once more from the desktop.
-            if try await !round("\(name), back", work) { try await aside(); _ = try await round("\(name), back again", work) }
+        func split() async throws {
+            let world = PairSplitter(maker: maker, spaces: spaces, display: home, pair: w), t = now
+            let o = await PairMaker.split(w[0], w[1], in: world)
+            try await check("split, present way", t, "\(o)")
+            if o != .done { throw Stop(why: "not split") }
         }
-        _ = try await round("present way", present)
-        _ = try await round("present way, back", present)
+
+        try await look("before")
+        for x in w {
+            guard case .done = await maker.make(.init(pid: x.pid, window: x.id, element: nil)) else { throw Stop(why: "a test window did not get full screen") }
+            try await pause(0.6, true)
+        }
+        // Behind the first Space of the other display, to see whether the place counts; back from there while it shows.
+        try await carry("one app, second place", w[0], after: all().first { $0.display == other }?.spaces.first?.id)
+        try await carry("one app, back", w[0])
+        try await join("join by request, right", 1)
+        try await carry("pair", w[0])
+        try await carry("pair, back", w[0])
+        try await split()
+        try await join("join by request, left", 0)
+        try await split()
+        try await look("after")
     }
     /// Above every window of the Dock and the window manager, and really on the screen.
     private static func isOnTop(_ w: NSWindow) -> Bool {

@@ -190,6 +190,8 @@ Swoopbar relies on parts of macOS that Apple does not document, so a macOS updat
 - `WindowPictures` takes window pictures through SkyLight, and the desktop through ScreenCaptureKit.
 - `SpacesJoiner` opens Mission Control through the Dock, reads its thumbnails with Accessibility, and drags one onto the other. It holds
   mouse moves and clicks back only for that time.
+- `SpaceOperations` asks the window manager to take a full-screen Space to another display, through SkyLight. If macOS does not do it,
+  `WindowMover` takes the window out of full screen, moves it, and makes it full screen again.
 - `ThumbButtonSource` listens on Logitech's Bluetooth channel. It turns notifications on and sends the mouse no commands.
 
 Debug builds have a few test modes; the installed app does not. `swift run Swoopbar --window-test <file>` and `--jump-test <file>` try

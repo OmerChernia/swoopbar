@@ -510,6 +510,18 @@ final class OverviewController: UsesServices {
         merge({ source.depart(item); m.arrive(tile, at: place, "Moving \(tile.name) to \(m.displayName ?? screen.localizedName)…  Click to stop.") }) { [self] in
             // Both overviews are opaque by then.
             await maker.pause(0.22)
+            // From full screen to full screen the whole Space goes over, if macOS takes that. Else the window goes the long way.
+            if let order, let space = target.fullScreenSpace, SpaceCarrier.isOffered {
+                let i = order.firstIndex(of: item.id) ?? 0, there = spaces.snapshot(display: to), carrier = SpaceCarrier(maker: maker, spaces: spaces)
+                func neighbour(_ at: Int) -> Int? { order.indices.contains(at) ? self.place(order[at], there)?.space : nil }
+                let o = await carrier.carry(space, from: from, to: to, after: neighbour(i - 1), before: neighbour(i + 1))
+                log.write("move \(item.id) \(from.prefix(4)) to \(to.prefix(4)), whole Space: \(o) ms=\(Int((now - began) * 1000))\(carrier.stages)")
+                if o == .done {
+                    services.reorder(order, on: to)
+                    await maker.finish(on: space, pid: target.pid, display: to)
+                    return .leave
+                }
+            }
             let mover = WindowMover(maker: maker, spaces: spaces, window: target, id: window, from: from, to: to, desktop: { [jumper] in jumper.desktop(of: $0) ?? $0.order.first(where: $0.desktopIDs.contains) })
             let o = await WindowMove.run(fullScreen: order != nil, in: mover)
             await mover.goHome(.source)
