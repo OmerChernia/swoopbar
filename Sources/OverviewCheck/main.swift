@@ -247,6 +247,25 @@ broken = true; overview.hide("test"); spin(0.8); expect("a hidden panel is left 
 said = []; show(); spin(0.9)
 expect("at most two new panels for one show", said.filter { $0.contains("making a new") }.count == 2 && said.contains { $0.contains("NOT VISIBLE after 600") })
 overview.hide("test"); spin(0.3)
+// Two overviews at once and a busy main thread: the window server learns of them late, and nothing is made anew.
+let other = OverviewPanel(), elsewhere = NSRect(x: -20000, y: -30000, width: 3008, height: 1692)
+other.model.tiles = m.tiles
+for p in [overview, other] { p.host.problem = PanelHost.missing; p.host.log = { said.append($0) } }
+said = []
+for busy in [0.0, 0.04, 0.08, 0.15] {
+    let kept = [overview.window, other.window]
+    show(); other.place(elsewhere, reason: "test", takesKeyboard: false)
+    Thread.sleep(forTimeInterval: busy); spin(0.8)
+    expect("late is not missing, busy for \(Int(busy * 1000)) ms", kept[0] === overview.window && kept[1] === other.window && PanelHost.missing(overview.window, place) == nil && PanelHost.missing(other.window, elsewhere) == nil)
+    overview.hide("test"); other.hide("test"); spin(0.3)
+}
+expect("no panel was missed", !said.contains { $0.contains("NOT VISIBLE") })
+// One that the window server never hears of is still replaced, only later.
+overview.host.problem = { _, _ in broken ? "test" : nil }; overview.host.isKnown = { _ in false }
+said = []; broken = true; let lost = overview.window; show(); spin(0.1)
+expect("unknown at first is left alone", overview.window === lost)
+spin(0.15); broken = false; expect("unknown for longer is replaced", overview.window !== lost)
+spin(0.6); overview.host.isKnown = PanelHost.isListed; overview.hide("test"); spin(0.3)
 let t0 = ProcessInfo.processInfo.systemUptime
 let strip = StripPanel(); strip.model.tiles = m.tiles
 strip.place(NSRect(x: -20000, y: -20000, width: 1600, height: 270), reason: "test")

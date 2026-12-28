@@ -19,6 +19,11 @@ private func configure(_ p: NSPanel) {
 public final class PanelHost {
     /// What is wrong with a panel that should be at `frame`, or nil.
     public var problem: (NSWindow, NSRect) -> String? = PanelHost.missing
+    /// Whether the window server knows it. It learns of a new or reopened panel some 40 ms after the main thread has time again,
+    /// so soon after a show an unknown panel is only late. Making another one then only cost time.
+    public var isKnown: (NSWindow) -> Bool = PanelHost.isListed
+    private static let late: TimeInterval = 0.15
+    private var free: TimeInterval?              // when the main thread had time after the last show
     public var log: (String) -> Void = { _ in }
     public private(set) var window: NSPanel
     public var isOpen: Bool { life.isOpen }
@@ -47,8 +52,14 @@ public final class PanelHost {
         log("\(name) show (\(reason))")
         window.setFrame(frame, display: true)
         bringUp()
-        for delay in PanelLife.checks {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.check(turn, "after \(Int(delay * 1000)) ms") }
+        free = nil
+        // Counted from when the main thread has time: the overviews of other displays are made in the same go.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.life.turn == turn else { return }
+            self.free = ProcessInfo.processInfo.systemUptime
+            for delay in PanelLife.checks {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in self?.check(turn, "after \(Int(delay * 1000)) ms") }
+            }
         }
     }
     private func bringUp() {
@@ -75,6 +86,7 @@ public final class PanelHost {
     public func check(_ when: String) { check(life.turn, when) }
     private func check(_ turn: Int, _ when: String) {
         guard life.mayCheck(turn), !isCovering, let wrong = problem(window, frame) else { return }
+        if !isKnown(window), free.map({ ProcessInfo.processInfo.systemUptime - $0 < Self.late }) ?? true { return }
         guard life.mayRebuild(turn) else { log("\(name) NOT VISIBLE \(when): \(wrong)"); return }
         log("\(name) NOT VISIBLE \(when): \(wrong), making a new panel")
         isRebuilding = true
@@ -101,9 +113,14 @@ public final class PanelHost {
         return true
     }
 
+    private static func info(_ w: NSWindow) -> [String: Any]? {
+        guard w.windowNumber > 0 else { return nil }
+        return (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(w.windowNumber)) as? [[String: Any]])?.first
+    }
+    public static func isListed(_ w: NSWindow) -> Bool { info(w) != nil }
     /// Asks the window server, not AppKit: AppKit may believe that a window is visible when it is on another Space.
     public static func missing(_ w: NSWindow, _ frame: NSRect) -> String? {
-        let info = (CGWindowListCopyWindowInfo([.optionIncludingWindow], CGWindowID(max(0, w.windowNumber))) as? [[String: Any]])?.first
+        let info = info(w)
         let onScreen = info?[kCGWindowIsOnscreen as String] as? Bool ?? false
         let alpha = info?[kCGWindowAlpha as String] as? Double ?? 0
         guard !onScreen || alpha < 0.99 || w.frame != frame else { return nil }

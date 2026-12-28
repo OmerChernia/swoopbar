@@ -12,6 +12,8 @@ public struct OverviewTrip {
         return windowSpace
     }
     public mutating func travelled() { left = true }
+    /// The Space where it was opened is gone, or the window that was there is on another one now.
+    public mutating func moved(to space: Int?) { home = space }
     /// The Space to go back to when the overview closes without a choice, also while still on the way.
     public mutating func close(cancelled: Bool) -> Int? {
         defer { home = nil; left = false }

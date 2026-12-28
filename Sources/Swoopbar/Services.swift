@@ -13,6 +13,12 @@ final class Services {
     private(set) lazy var maker = FullScreenMaker(spaces: spaces, instant: jumper.instant, wantsInstant: { [weak self] in self?.preferences.instantJump ?? false })
     lazy var orders = DisplayOrders(saved: preferences.displayOrders, seed: preferences.order)
 
+    private(set) var history = SpaceHistory()
+    /// Not while the app itself moves the screen; only where that ends counts.
+    func noteSpaces() { history.note(spaces.snapshot(display: nil).all, at: ProcessInfo.processInfo.systemUptime) }
+    /// Where a display goes when a Space leaves it. nil if it does not show that one.
+    func goal(leaving space: Int, on display: String) -> Int? { history.goal(leaving: space, on: display, in: spaces.snapshot(display: display).all) }
+
     var instantNeedsPermission: Bool { InstantSpaces.isSupported && preferences.instantJump && !InstantSpaces.isAllowed }
 
     /// The tiles of one display. Dock swipes stay on a display, so its list does too.

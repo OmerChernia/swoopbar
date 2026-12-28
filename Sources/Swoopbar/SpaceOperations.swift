@@ -96,8 +96,9 @@ enum SpaceOperations {
 
     init(maker: FullScreenMaker, spaces: SpaceReader) { self.maker = maker; self.spaces = spaces }
 
-    /// Afterwards the Space shows on `target`, or everything is as before.
-    func carry(_ space: Int, from source: String, to target: String, after left: Int? = nil, before right: Int? = nil) async -> Outcome {
+    /// Afterwards the Space shows on `target`, or everything is as before. `back` is what `source` shows instead, if it showed this one;
+    /// it goes there first, or macOS would choose.
+    func carry(_ space: Int, from source: String, to target: String, after left: Int? = nil, before right: Int? = nil, back: Int? = nil) async -> Outcome {
         func all() -> [DisplaySpaces] { spaces.snapshot(display: source).all }
         func list(_ d: String) -> DisplaySpaces? { all().first { $0.display == d } }
         let before = all()
@@ -106,20 +107,23 @@ enum SpaceOperations {
         let windows = own[place].windows.map(\.id), old = windows.compactMap(WindowMover.bounds), wasShown = list(source)?.current == space
         guard !windows.isEmpty, old.count == windows.count else { return .refused }
         let index = SpaceMove.index(after: left, before: right, in: ids)
-        guard SpaceOperations.move(space, to: target, at: index) else { return .refused }
+        if wasShown, let back, back != space, own.contains(where: { $0.id == back }) { stage(await maker.go(back, on: source) ? "back" : "notback") }
+        func showAgain() async { if wasShown, list(source)?.current != space { _ = await maker.go(space, on: source) } }
+        guard SpaceOperations.move(space, to: target, at: index) else { await showAgain(); return .refused }
         // It took under 60 ms.
-        guard await maker.wait(0.7, { SpaceMove.isThere(space, on: target, in: all()) }) else { stage("refused"); Self.wasRefused = true; return .refused }
+        guard await maker.wait(0.7, { SpaceMove.isThere(space, on: target, in: all()) }) else { stage("refused"); Self.wasRefused = true; await showAgain(); return .refused }
         stage("moved")
         let landed = list(target)?.spaces.firstIndex { $0.id == space } ?? -1
         if landed != index { stages += " index(\(landed) for \(index))" }
         if !SpaceMove.othersKept(before, all(), except: [space]) { stages += " OTHERSCHANGED"; Self.wasRefused = true }
         if list(target)?.current != space { _ = await maker.go(space, on: target); stage("shown") }
+        if wasShown, let back, list(source)?.current != back, list(source)?.spaces.contains(where: { $0.id == back }) == true { stage(await maker.go(back, on: source) ? "backlate" : "notback") }
         // The size comes a moment later, and only then is it right for its new display.
         if await maker.wait(1, { SpaceMove.fits(old, on: a, windows.compactMap(WindowMover.bounds), on: b) }) { stage("fits"); return .done }
         stage("SIZE"); Self.wasRefused = true
         guard SpaceOperations.move(space, to: source, at: place), await maker.wait(0.7, { SpaceMove.isThere(space, on: source, in: all()) }) else { return .done }
-        if wasShown { _ = await maker.go(space, on: source) }
-        stage("back")
+        await showAgain()
+        stage("returned")
         return .refused
     }
     private static func bounds(_ display: String) -> CGRect? {

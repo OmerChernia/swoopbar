@@ -146,6 +146,7 @@ final class OverviewController: UsesServices {
         let all = wanted()
         guard let here = all.last else { log.write("no screen for the overview"); return }
         if all.count > 1 { log.write("overview on \(all.count) displays, pointer on \(here.display.prefix(4))") }
+        if !overview.isOpen { services.noteSpaces() }
         tripApp = NSWorkspace.shared.frontmostApplication
         isLeaving = false; displaysDiffer = false
         for b in boards where !all.contains(where: { $0.display == b.display }) { b.panel.hide("not here") }
@@ -215,6 +216,11 @@ final class OverviewController: UsesServices {
         link.members = []
         for b in boards where b !== except { b.panel.giveUpKeyboard(); b.panel.hide(reason) }
         boards = boards.filter { $0 === except }
+        // What shows once everything is over.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard let self, !self.overview.isOpen, !self.maker.isRunning else { return }
+            self.services.noteSpaces()
+        }
     }
     /// For good: something was chosen or made.
     private func end(_ reason: String) {
@@ -510,11 +516,13 @@ final class OverviewController: UsesServices {
         merge({ source.depart(item); m.arrive(tile, at: place, "Moving \(tile.name) to \(m.displayName ?? screen.localizedName)…  Click to stop.") }) { [self] in
             // Both overviews are opaque by then.
             await maker.pause(0.22)
+            // If it shows, its display goes back to what it showed before, not to a neighbour.
+            let back = target.fullScreenSpace.flatMap { services.goal(leaving: $0, on: from) }
             // From full screen to full screen the whole Space goes over, if macOS takes that. Else the window goes the long way.
             if let order, let space = target.fullScreenSpace, SpaceCarrier.isOffered {
                 let i = order.firstIndex(of: item.id) ?? 0, there = spaces.snapshot(display: to), carrier = SpaceCarrier(maker: maker, spaces: spaces)
                 func neighbour(_ at: Int) -> Int? { order.indices.contains(at) ? self.place(order[at], there)?.space : nil }
-                let o = await carrier.carry(space, from: from, to: to, after: neighbour(i - 1), before: neighbour(i + 1))
+                let o = await carrier.carry(space, from: from, to: to, after: neighbour(i - 1), before: neighbour(i + 1), back: back)
                 log.write("move \(item.id) \(from.prefix(4)) to \(to.prefix(4)), whole Space: \(o) ms=\(Int((now - began) * 1000))\(carrier.stages)")
                 if o == .done {
                     services.reorder(order, on: to)
@@ -522,7 +530,7 @@ final class OverviewController: UsesServices {
                     return .leave
                 }
             }
-            let mover = WindowMover(maker: maker, spaces: spaces, window: target, id: window, from: from, to: to, desktop: { [jumper] in jumper.desktop(of: $0) ?? $0.order.first(where: $0.desktopIDs.contains) })
+            let mover = WindowMover(maker: maker, spaces: spaces, window: target, id: window, from: from, to: to, back: back, desktop: { [jumper] in jumper.desktop(of: $0) ?? $0.order.first(where: $0.desktopIDs.contains) })
             let o = await WindowMove.run(fullScreen: order != nil, in: mover)
             await mover.goHome(.source)
             if o != .done { await mover.goHome(.target) }
@@ -542,6 +550,26 @@ final class OverviewController: UsesServices {
         return true
     }
 
+    /// A full-screen window was closed, minimised or lowered. The display shows what it showed before, still behind the overview.
+    @MainActor private func settle(after action: FullScreenMaker.Action, start: Int?, back: Int?, gone: Int) async {
+        func now() -> SpaceReader.Snapshot { spaces.snapshot(display: display) }
+        // The window that was in front went down to the desktop: there it can be seen, so the display stays there.
+        if action == .leaveFullScreen { if start == gone { trip.moved(to: now().current?.id) }; return }
+        // Something else showed: that stays. Else what showed before. Of a pair the other app remains, in the same Space or in a new one
+        // that macOS shows by itself; then there is nothing to go back to.
+        guard let goal = start != gone ? start : back else { if !now().order.contains(gone) { trip.moved(to: now().current?.id) }; return }
+        // The Space goes a moment after its window.
+        if start == gone { _ = await maker.wait(1.5) { !now().order.contains(gone) } } else { await maker.pause(0.25) }
+        guard now().order.contains(goal) else { trip.moved(to: now().current?.id); return }
+        trip.moved(to: goal)
+        // macOS may still be on its way to the Space that it chose.
+        for _ in 0..<2 where now().current?.id != goal {
+            let ok = await maker.go(goal, on: display)
+            log.write("back to Space \(goal): \(ok)")
+            await maker.pause(0.25)
+        }
+    }
+    private func isPair(_ space: Int) -> Bool { spaces.snapshot(display: display).here?.spaces.first { $0.id == space }.map { $0.windows.count > 1 } ?? false }
     /// Close, minimise or leave full screen, for one window. The overview stays open and shows the result.
     private func act(_ action: FullScreenMaker.Action, on t: OverviewModel.Target) {
         let m = overview.model
@@ -582,6 +610,7 @@ final class OverviewController: UsesServices {
         jumper.cancelPending()
         // Only what is full screen makes macOS go elsewhere.
         let travels = target.fullScreenSpace != nil
+        let start = spaces.snapshot(display: display).current?.id, wasPair = target.fullScreenSpace.map(isPair) ?? false, back = wasPair ? nil : target.fullScreenSpace.flatMap { services.goal(leaving: $0, on: display) }
         if travels { m.cover() }
         Task { @MainActor in
             let began = now
@@ -593,6 +622,8 @@ final class OverviewController: UsesServices {
                 outcome = await maker.perform(action, .init(pid: w.pid, window: w.id, element: nil, fullScreenSpace: space), on: display)
             }
             log.write("\(action) \(id): \(outcome) ms=\(Int((now - began) * 1000))\(maker.stages)")
+            guard overview.isOpen, m.working == shown else { return }
+            if let gone = target.fullScreenSpace, case .done = outcome { await settle(after: action, start: start, back: back, gone: gone) }
             guard overview.isOpen, m.working == shown else { return }
             if outcome == .needsAnswer {        // unsaved changes, most likely: the app's own question must be seen
                 close("the app asks")

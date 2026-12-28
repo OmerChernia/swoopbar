@@ -66,6 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UsesServices {
     @objc private func spaceChanged() {
         jumper.spaceChanged()
         jumper.instant.note()
+        if !overview.overview.isOpen, !maker.isRunning { services.noteSpaces() }
         let id = spaces.snapshot(screen: .underCursor).current?.id ?? 0
         pictureOfThisSpace()
         log.write("space \(id), front=\(AppJumper.frontApp)\(overview.overview.isOpen ? ", overview open" : "")\(hold.stripShown ? ", strip open" : "")")

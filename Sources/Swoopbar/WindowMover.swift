@@ -7,6 +7,7 @@ import SwoopbarCore
     private let pid: pid_t, window: Int, source: String, target: String
     private let desktops: [String: Int?]             // where to put it on each display
     private let homes: [String: Int?]                // what each display showed at the start
+    private let back: Int?                           // what the first display shows instead, if the window's own Space showed there
     private let startCancels: Int
     private var element: AXUIElement?
     private var home: CGRect?                        // its first place, as Accessibility counts
@@ -17,8 +18,8 @@ import SwoopbarCore
     private(set) var space: Int?
 
     /// `desktop` tells which desktop of a display to use while it shows none.
-    init(maker: FullScreenMaker, spaces: SpaceReader, window t: FullScreenMaker.Target, id: Int, from source: String, to target: String, desktop: (SpaceReader.Snapshot) -> Int?) {
-        self.maker = maker; self.spaces = spaces; self.source = source; self.target = target
+    init(maker: FullScreenMaker, spaces: SpaceReader, window t: FullScreenMaker.Target, id: Int, from source: String, to target: String, back: Int? = nil, desktop: (SpaceReader.Snapshot) -> Int?) {
+        self.maker = maker; self.spaces = spaces; self.source = source; self.target = target; self.back = back
         pid = t.pid; window = id; element = t.element
         let a = spaces.snapshot(display: source), b = spaces.snapshot(display: target)
         homes = [source: a.current?.id, target: b.current?.id]
@@ -147,11 +148,14 @@ import SwoopbarCore
         return CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
     }
 
-    /// Shows again what a display showed at the start, if that Space is still there.
+    /// Shows again what a display showed at the start. If that was the Space of the window, and the window is gone from there: what showed before it.
     func goHome(_ side: MoveSide) async {
         let d = display(side)
-        guard let first = homes[d] ?? nil, let now = list(d), now.current != first, now.spaces.contains(where: { $0.id == first }) else { return }
-        _ = await maker.go(first, on: d)
-        stage("home")
+        guard let first = homes[d] ?? nil, let now = list(d) else { return }
+        let isThere = now.spaces.contains { $0.id == first }
+        if !isThere, place?.display == d { return }          // full screen again after a move that failed
+        guard let goal = isThere ? first : side == .source ? back : nil, now.current != goal, now.spaces.contains(where: { $0.id == goal }) else { return }
+        _ = await maker.go(goal, on: d)
+        stage(isThere ? "home" : "back")
     }
 }
