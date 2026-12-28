@@ -186,8 +186,8 @@ public final class OverviewModel: ObservableObject {
         tiles = tiles.filter { $0.id != id }.map { $0.id == tile ? TileModel(pair: pair, side == .left ? [part(own), part(there)] : [part(there), part(own)]) : $0 }
         current = tiles.firstIndex { $0.id == marked } ?? tiles.firstIndex { $0.id == pair } ?? 0
     }
-    /// Measured: a join takes some four seconds, two more if the app has to become full screen first, and a split two or three.
-    var mergeSeconds: Double { comer == nil ? 2.6 : comesFromBelow ? 6.2 : 4.2 }
+    /// Measured: a join takes some three seconds, two more if the app has to become full screen first, and a split two or three.
+    var mergeSeconds: Double { comer == nil ? 2.6 : comesFromBelow ? 5.2 : 3.3 }
     private var comesFromBelow = false
     /// The half that slides in. nil while a pair is being split.
     private(set) var comer: PairSide?

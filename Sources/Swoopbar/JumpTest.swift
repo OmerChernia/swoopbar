@@ -214,16 +214,16 @@ final class JumpTest: NSObject, NSApplicationDelegate {
         note("places \(w.map(at))")
         func row() -> [PairWindow] { w.sorted { at($0) < at($1) } }
         var r = row()
-        try await round("neighbours, usual side, quick", r[1], r[0], .right, .quick)
+        try await round("neighbours, usual side", r[1], r[0], .right, .quick)
         r = row()
-        try await round("neighbours, other side", r[1], r[0], .left, .safe)
+        try await round("neighbours, other side", r[1], r[0], .left, .quick)
         r = row()
-        try await round("across one, other side", r[0], r[2], .right, .safe)
+        try await round("across one, other side", r[0], r[2], .right, .quick)
         r = row()
         let down = await maker.perform(.leaveFullScreen, .init(pid: r[2].pid, window: r[2].id, element: nil, fullScreenSpace: state.here?.spaces.first { $0.windows.contains { $0.id == r[2].id } }?.id))
         note("one back to the desktop: \(down)")
         try await pause(0.6, false)
-        try await round("from the desktop, left", r[2], r[0], .left, .safe, fromDesktop: true)
+        try await round("from the desktop, left", r[2], r[0], .left, .quick, fromDesktop: true)
     }
     // MARK: From one display to another, with one window of its own
 

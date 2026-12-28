@@ -10,12 +10,12 @@ import SwoopbarCore
         /// Nothing was dropped. False if the order of the other Spaces may have changed.
         case failed(String, asBefore: Bool)
     }
-    /// How long the drag rests and travels. `safe` is what worked in every test so far.
+    /// How long the drag rests and travels. `quick` worked for both halves, side by side and across a third Space; `safe` is slower and worked before it.
     struct Pace {
         var hover = 0.35, press = 0.35, steps = 45
         static let safe = Pace(), quick = Pace(hover: 0.12, press: 0.18, steps: 24)
     }
-    var pace = Pace.safe
+    var pace = Pace.quick
     /// The half that the dragged window really got.
     private(set) var landed: PairSide?
     private var side = PairSide.right
