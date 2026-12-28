@@ -69,8 +69,20 @@ import SwoopbarCore
         let o = await maker.perform(.leaveFullScreen, .init(pid: pid, window: window, element: nil, fullScreenSpace: p?.space.id), on: p?.display)
         stage("left")
         guard case .done = o else { return false }
-        await maker.pause(0.35)          // macOS still moves things
+        await still()
+        stage("still")
         return true
+    }
+    /// macOS still moves the window after its Space has changed. Goes on once it rests, at the latest after 0.4 s.
+    private func still() async {
+        var last = Self.bounds(window), same = 0
+        for _ in 0..<13 {
+            await maker.pause(0.03)
+            let now = Self.bounds(window)
+            same = now != nil && now == last ? same + 1 : 0
+            last = now
+            if same >= 3 { return }
+        }
     }
     func enter(on side: MoveSide) async -> Bool {
         guard let e = await found() else { return false }
@@ -81,7 +93,7 @@ import SwoopbarCore
         guard let p = place else { stage("notFull"); return false }
         guard p.display == d else { stage("fullElsewhere"); _ = await leave(); return false }
         _ = await maker.wait(1.5) { self.list(d)?.current == p.space.id }
-        await maker.pause(0.35)
+        await still()
         if side == .target { space = p.space.id }
         stage("full")
         return true
