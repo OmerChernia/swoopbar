@@ -20,12 +20,10 @@ public enum SpaceMove {
         }
         return rest(before) == rest(now) && now.allSatisfy { $0.currentSpace != nil }
     }
-    /// The same Spaces, with one of them taken to the place after the first.
-    public static func isRecentUse(_ was: [Int], _ now: [Int]) -> Bool {
-        guard now.count == was.count, now.count > 2, now[0] == was[0], let i = was.firstIndex(of: now[1]) else { return false }
-        var moved = was
-        moved.insert(moved.remove(at: i), at: 1)
-        return moved == now
+    /// The display of a window by the Space it is on, not by the pointer, and another one with Spaces of its own. nil without both.
+    public static func displays(of space: Int?, in all: [DisplaySpaces]) -> (home: String, other: String)? {
+        guard let space, let home = all.first(where: { $0.spaces.contains { $0.id == space } })?.display, let other = all.first(where: { $0.display != home && !$0.spaces.isEmpty })?.display else { return nil }
+        return (home, other)
     }
     /// The windows have the size of the new display: none reaches over its edge, and together they fill it if they filled the old one.
     public static func fits(_ before: [CGRect], on source: CGRect, _ now: [CGRect], on target: CGRect) -> Bool {
