@@ -21,16 +21,33 @@ public struct WindowItem: Identifiable, Equatable {
     public init(id: Int, title: String, isMinimized: Bool) { self.id = id; self.title = title; self.isMinimized = isMinimized }
 }
 
-/// A display without the pointer, shown as a group of its own.
-public struct DisplayModel: Identifiable, Equatable {
+/// What is dragged from the overview of one display to that of another.
+public struct DragItem: Equatable {
     public let id: String
-    public let name: String
-    public var tiles: [TileModel]
-    public let current: Int
-    public let groups: [GroupModel]
-    public init(id: String, name: String, tiles: [TileModel], current: Int, groups: [GroupModel]) {
-        self.id = id; self.name = name; self.tiles = tiles; self.current = current; self.groups = groups
+    /// From the open list of windows, if it was one of them.
+    public let window: Int?
+    /// From the top row: a full-screen app.
+    public let isTile: Bool
+    public init(id: String, window: Int?, isTile: Bool) { self.id = id; self.window = window; self.isTile = isTile }
+}
+public enum DropPlace: Equatable { case row(Int), below }
+
+/// The open overviews of all displays. A drag that leaves one of them goes on in the next.
+public final class OverviewLink {
+    public struct Member {
+        let model: OverviewModel, id: String, frame: CGRect
+        /// `frame` is that of the display, in screen coordinates.
+        public init(model: OverviewModel, id: String, frame: CGRect) { self.model = model; self.id = id; self.frame = frame }
     }
+    public var members: [Member] = [] {
+        didSet {
+            oldValue.forEach { $0.model.link = nil; $0.model.guest = nil }
+            if members.count > 1 { members.forEach { $0.model.link = self } }
+        }
+    }
+    /// Item, from, to, where. False if it goes back.
+    public var onMove: (DragItem, String, String, DropPlace) -> Bool = { _, _, _, _ in false }
+    public init() {}
 }
 
 public final class OverviewModel: ObservableObject {
@@ -41,15 +58,6 @@ public final class OverviewModel: ObservableObject {
     @Published public var groups: [GroupModel] = []
     /// The name of this display, only when there are others.
     @Published public var displayName: String?
-    @Published public var others: [DisplayModel] = []
-    /// Where their part begins, from the top of the panel. Nothing can be dropped there.
-    var othersTop: CGFloat = .infinity
-    /// Display, app, and whether its window is on the desktop there.
-    public var onElsewhere: (String, String, Bool) -> Void = { _, _, _ in }
-    func goElsewhere(_ t: Target) {
-        guard case .elsewhere(let display, let app, let onDesktop) = t, working == nil, !isBusy, carry == nil else { return }
-        if paletteTile != nil { paletteTile = nil } else { onElsewhere(display, app, onDesktop) }
-    }
     @Published public var screenWidth: CGFloat = 2560
     @Published public var tintOpacity = 0.375
     @Published public var visible = false
@@ -72,7 +80,7 @@ public final class OverviewModel: ObservableObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: work)
         }
     }
-    public enum Target: Equatable { case tile(String), part(tile: String, app: String), group(String), window(Int), elsewhere(display: String, app: String, onDesktop: Bool) }
+    public enum Target: Equatable { case tile(String), part(tile: String, app: String), group(String), window(Int) }
     @Published public var windowList: WindowList = .loading
 
     /// An app or one of its windows on the way from below to the top row.
@@ -208,10 +216,9 @@ public final class OverviewModel: ObservableObject {
         if case .part(id, _) = working { return true }
         return working == .tile(id)
     }
-    public func finishWorking() { working = nil; lowered = nil; merging = []; comer = nil; _ = takeAim() }
+    public func finishWorking() { working = nil; lowered = nil; arriving = nil; merging = []; comer = nil; _ = takeAim() }
     func act(_ a: WindowAction, _ t: Target) {
         guard working == nil, !isBusy, t != .tile(AppID.desktop) else { return }
-        if case .elsewhere = t { return }
         paletteTile = nil; notice = nil
         onAction(a, t)
     }
@@ -220,12 +227,13 @@ public final class OverviewModel: ObservableObject {
 
     /// The row must not change under the hand.
     public internal(set) var isReordering = false
-    public var isFrozen: Bool { carry != nil || isReordering || pressed != nil || working != nil }
+    public var isFrozen: Bool { carry != nil || guest != nil || isReordering || pressed != nil || working != nil }
 
     static let top: CGFloat = 60
     var tileWidth: CGFloat { StripLayout.tileWidth(count: tiles.count + (gap == nil ? 0 : 1), screenWidth: screenWidth) }
     /// Where the carried app would land, or nil while it is not over the top row.
     public var gap: Int? {
+        if let guest { return guest.gap }
         guard let carry, !carry.returning else { return nil }
         return carry.landed ?? carry.gap
     }
@@ -253,6 +261,13 @@ public final class OverviewModel: ObservableObject {
         if carry == nil { beginDrag(id) }
         let open = carry?.gap
         carry = Carry(id: id, window: window, origin: d.start, point: d.point, gap: open)
+        if let g = groups.first(where: { $0.id == id }) {
+            switch follow(.init(id: id, window: window, isTile: false), Self.tile(g), width: min(120, tileWidth), at: d.point, center: d.point, ended: ended) {
+            case .here: break
+            case .away: aim(at: nil); carry?.gap = nil; return
+            case .dropped(let isAccepted): aim(at: nil); if isAccepted { carry = nil } else { carry?.gap = nil; carryBack() }; return
+            }
+        }
         if let r = reach(d.point, joins: true) { carry?.gap = r.gap } else { aim(at: nil); carry?.gap = nil }
         guard ended else { return }
         if let join = takeAim() { onJoin(id, window, join.tile, join.side); return }
@@ -265,6 +280,94 @@ public final class OverviewModel: ObservableObject {
         }
         onFullScreen(id, window, gap)
     }
+
+    // MARK: From one display to another
+
+    fileprivate(set) weak var link: OverviewLink?
+    /// Something from another display that is over this one, at least with an edge.
+    public struct Guest: Equatable {
+        public let tile: TileModel
+        public let width: CGFloat, center: CGPoint
+        /// Where it would land; nil while the pointer is still on the other display.
+        public var place: DropPlace?
+        var gap: Int? { if case .row(let i) = place { return i }; return nil }
+        public var refusal: String?
+    }
+    @Published public internal(set) var guest: Guest?
+    /// On its way here from another display; already shown where it was dropped.
+    @Published public private(set) var arriving: String?
+    enum Follow: Equatable { case here, away, dropped(Bool) }
+
+    /// Also true below a display: a dragged tile may go up then.
+    var hasDisplayAbove: Bool {
+        guard let link, let me = link.members.first(where: { $0.model === self }) else { return false }
+        return link.members.contains { $0.frame.minY >= me.frame.maxY - 1 }
+    }
+    /// Shows a drag that began here on the other displays. `p` is the pointer and `center` the middle of what is dragged.
+    func follow(_ item: DragItem, _ tile: TileModel, width: CGFloat, at p: CGPoint, center: CGPoint, ended: Bool) -> Follow {
+        guard let link, let me = link.members.first(where: { $0.model === self }) else { return .here }
+        let point = DisplayMap.global(p, in: me.frame), middle = DisplayMap.global(center, in: me.frame)
+        let over = DisplayMap.index(of: point, in: link.members.map(\.frame)).map { link.members[$0] }
+        let isAway = over != nil && over?.model !== self
+        let refusal = item.id == AppID.desktop ? "The desktop stays on its display." : TileID.isPair(item.id) ? "Split the two apps first. Then each can move." : nil
+        var place: DropPlace?
+        for m in link.members where m.model !== self {
+            let isOver = m.model === over?.model, now = isOver && refusal == nil ? m.model.place(at: DisplayMap.local(point, in: m.frame)) : nil
+            if isOver { place = now }
+            let shows = !ended && (isOver || m.frame.intersects(CGRect(x: middle.x - width / 2, y: middle.y - width / 2, width: width, height: width)))
+            let new = shows ? Guest(tile: tile, width: width, center: DisplayMap.local(middle, in: m.frame), place: now, refusal: isOver ? refusal : nil) : nil
+            if m.model.guest == nil, new != nil { m.model.expectGuest() }
+            if m.model.guest != new { m.model.guest = new }
+        }
+        guard isAway, let over else { return .here }
+        guard ended else { return .away }
+        guard let place else { over.model.carryBack(refusal.map { Notice($0) }); return .dropped(false) }
+        return .dropped(link.onMove(item, me.id, over.id, place))
+    }
+    private func expectGuest() { notice = nil; paletteTile = nil; hovered = nil }
+    /// At the height of the row it goes into the row, however far to the side; below it becomes a window. nil while something else is going on here.
+    private func place(at p: CGPoint) -> DropPlace? {
+        guard working == nil, !isBusy else { return nil }
+        guard p.y < lowerEdge else { return .below }
+        return .row(JoinAim.gap(x: p.x, count: tiles.count, tile: tileWidth, gap: StripLayout.gap, open: gap) { _ in false }.gap ?? 0)
+    }
+    /// Shows the end of a move at once. The next real reading of the windows confirms it or puts it back.
+    public func arrive(_ tile: TileModel, at place: DropPlace, _ text: String) {
+        let marked = tiles.indices.contains(current) ? tiles[current].id : nil
+        startWorking(text)
+        arriving = tile.id
+        switch place {
+        case .row(let i):
+            working = .tile(tile.id)
+            if !tiles.contains(where: { $0.id == tile.id }) { tiles.insert(tile, at: min(max(0, i), tiles.count)) }
+        case .below:
+            working = .group(tile.id)
+            let there = groups.firstIndex { $0.id == tile.id }
+            let new = GroupModel(id: tile.id, name: tile.name, icon: tile.icon, count: (there.map { groups[$0].count } ?? 0) + 1)
+            if let there { groups[there] = new } else { groups.insert(new, at: 0) }
+        }
+        current = tiles.firstIndex { $0.id == marked } ?? 0
+    }
+    /// The other side of `arrive`.
+    public func depart(_ item: DragItem) {
+        let marked = tiles.indices.contains(current) ? tiles[current].id : nil
+        startWorking(nil)
+        working = item.isTile ? .tile(item.id) : .group(item.id)
+        if item.isTile { tiles.removeAll { $0.id == item.id } }
+        else if let i = groups.firstIndex(where: { $0.id == item.id }) {
+            let g = groups[i]
+            if g.count > 1 { groups[i] = GroupModel(id: g.id, name: g.name, icon: g.icon, count: g.count - 1, isDimmed: g.isDimmed) } else { groups.remove(at: i) }
+        }
+        current = tiles.firstIndex { $0.id == marked } ?? 0
+    }
+    private func startWorking(_ text: String?) {
+        hovered = nil; pressed = nil; paletteTile = nil; expandedGroup = nil; carry = nil; guest = nil
+        isTravelling = true
+        notice = text.map { Notice($0) }
+        isCovered = true
+    }
+    static func tile(_ g: GroupModel) -> TileModel { TileModel(id: g.id, name: g.name, icon: g.icon, tint: RGB(0.5, 0.5, 0.5)) }
+
     /// The app goes back down; nothing was changed.
     public func carryBack(_ notice: Notice? = nil) {
         self.notice = notice
@@ -303,6 +406,7 @@ public struct OverviewView: View {
     @State private var dragX: CGFloat = 0           // of the pointer, from the middle of the row
     @State private var dragDown: CGFloat = 0
     @State private var lowering = false
+    @State private var isAway = false         // over another display
     @State private var half: String?          // the app of a pair under the pointer
 
     public init(model: OverviewModel) { self.model = model }
@@ -323,20 +427,37 @@ public struct OverviewView: View {
                     .zIndex(1)
                 hint
                 Group {
-                    if !model.groups.isEmpty { windows }
-                    if !model.others.isEmpty { others }
+                    if !model.groups.isEmpty { windows } else if model.guest?.place == .below { Color.clear.frame(width: 340, height: 110) }
                 }
                 .opacity(model.merging.isEmpty ? 1 : 0.35)
+                .background { if model.guest?.place == .below { landingBelow } }
             }
             .padding(.top, OverviewModel.top)
             if let name = model.displayName { label(name).padding(.top, OverviewModel.top - 26) }
             floating
             carried
+            guest
         }
         .coordinateSpace(name: "overview")
         .opacity(model.visible ? 1 : 0)
         .animation(.easeOut(duration: reduceMotion ? 0.08 : model.visible ? 0.16 : 0.09), value: model.visible)
         .environment(\.layoutDirection, .leftToRight)
+        .onChange(of: model.visible) { if !model.visible { dragged = nil; dragDistance = 0; dragDown = 0; lowering = false } }
+    }
+
+    /// What comes from another display, in the same place on both: each panel shows its part.
+    @ViewBuilder private var guest: some View {
+        if let g = model.guest {
+            TileView(tile: g.tile, width: g.width, highlighted: false, tintOpacity: model.tintOpacity)
+                .background(RoundedRectangle(cornerRadius: g.width * 0.15, style: .continuous).fill(Color(white: 0.16)).shadow(color: .black.opacity(0.45), radius: 10, y: 4))
+                .offset(x: g.center.x, y: g.center.y - g.width / 2)
+                .allowsHitTesting(false).accessibilityHidden(true)
+                .transition(.identity)
+        }
+    }
+    private var landingBelow: some View {
+        let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+        return shape.fill(Color.stripBlue.opacity(0.16)).overlay(shape.strokeBorder(Color.stripBlue, lineWidth: 2.5)).padding(.vertical, -14).padding(.horizontal, 24)
     }
 
     /// Opaque, and much like what shows through otherwise: the window in use, blurred and dark. Without a picture, its colour.
@@ -357,6 +478,9 @@ public struct OverviewView: View {
                 if n.offersPermission { Button("Allow…") { model.onAskPermission() }.buttonStyle(.borderedProminent) }
             }
                 .frame(height: 16)
+        } else if let g = model.guest, g.place != nil || g.refusal != nil {
+            Text(g.refusal ?? (g.place == .below ? "Drop here to move it to this display as a window" : "Drop in the row to move it to this display in full screen"))
+                .font(.system(size: 15, weight: .medium)).foregroundStyle(.white).frame(height: 16)
         } else {
             Text(model.offersJoining
                  ? "Drag sideways to reorder, up for full screen, down to leave it, or onto another app to share the screen. Right-click to change the colour."
@@ -369,7 +493,7 @@ public struct OverviewView: View {
     @ViewBuilder private var carried: some View {
         if let c = model.carry, let g = model.groups.first(where: { $0.id == c.id }) {
             let w = c.landed == nil ? min(120, model.tileWidth) : model.tileWidth
-            TileView(tile: TileModel(id: g.id, name: g.name, icon: g.icon, tint: RGB(0.5, 0.5, 0.5)), width: w, highlighted: model.gap != nil && model.join == nil, tintOpacity: 0.5)
+            TileView(tile: OverviewModel.tile(g), width: w, highlighted: model.gap != nil && model.join == nil, tintOpacity: 0.5)
                 .background(RoundedRectangle(cornerRadius: w * 0.15, style: .continuous).fill(Color(white: 0.16)))
                 .scaleEffect(model.join == nil ? 1 : 0.65)
                 .shadow(color: .black.opacity(0.4), radius: 14, y: 8)
@@ -390,8 +514,9 @@ public struct OverviewView: View {
             ForEach(Array(model.tiles.enumerated()), id: \.element.id) { i, tile in
                 TileView(tile: tile, width: model.tileWidth, isCurrent: i == model.current, highlighted: isHighlighted(tile.id), tintOpacity: model.tintOpacity,
                          pressed: model.pressed == .tile(tile.id) && dragged == nil)
-                    .opacity(model.merging.contains(tile.id) ? 0 : model.isWorking(onTile: tile.id) ? 0.35 : 1)
+                    .opacity(model.merging.contains(tile.id) ? 0 : model.isWorking(onTile: tile.id) && model.arriving != tile.id ? 0.35 : 1)
                     .overlay { if model.merging.contains(tile.id) { MergingTile(tile: tile, width: model.tileWidth, comer: model.comer, seconds: model.mergeSeconds) } }
+                    .overlay { if model.arriving == tile.id { ProgressEdge(width: model.tileWidth, seconds: 4) } }
                     .opacity(dragged == tile.id ? 0 : 1).animation(nil, value: dragged)      // `floating` is drawn instead
                     .overlay { if let j = model.join, j.tile == tile.id { landing(j) } }
                     .overlay(MouseArea(
@@ -408,7 +533,7 @@ public struct OverviewView: View {
                     .offset(x: offset(i, tile.id), y: dragged == tile.id ? dragDown : 0)
                     .animation(reduceMotion || dragged == tile.id ? nil : .snappy(duration: 0.18), value: dropIndex)
                     .accessibilityAction { model.onTile(tile.id) }
-                    .transition(model.lowered == nil && model.merging.isEmpty ? .opacity : .identity)      // it is already where it goes
+                    .transition(model.lowered == nil && model.merging.isEmpty && model.arriving == nil ? .opacity : .identity)      // it is already where it goes
             }
         }
         .padding(StripLayout.padding)
@@ -492,7 +617,7 @@ public struct OverviewView: View {
 
     /// Where the dragged tile would land. It passes a tile it can join only at the far edge, so that this one stays under the pointer.
     private var dropIndex: Int? {
-        guard !lowering, model.join == nil, let id = dragged, let from = model.tiles.firstIndex(where: { $0.id == id }) else { return nil }
+        guard !lowering, !isAway, model.join == nil, let id = dragged, let from = model.tiles.firstIndex(where: { $0.id == id }) else { return nil }
         return landing(from, joins: true)
     }
     private func landing(_ from: Int, joins: Bool) -> Int {
@@ -500,7 +625,7 @@ public struct OverviewView: View {
     }
     private func offset(_ i: Int, _ id: String) -> CGFloat {
         if id == dragged { return dragDistance }
-        guard let dragged, let to = dropIndex, let from = model.tiles.firstIndex(where: { $0.id == dragged }) else { return 0 }
+        guard let dragged, !isAway, let to = dropIndex, let from = model.tiles.firstIndex(where: { $0.id == dragged }) else { return 0 }
         if from < i && i <= to { return -pitch }
         if to <= i && i < from { return pitch }
         return 0
@@ -511,8 +636,25 @@ public struct OverviewView: View {
         if dragged != id, !ended || !model.isReordering { model.beginDrag(id) }
         model.isReordering = !ended
         dragX = d.point.x
-        let distance = d.point.x - d.start.x, over = !model.others.isEmpty && d.point.y >= model.othersTop, down = d.point.y > model.lowerEdge && !over
-        model.aim(id, model.tiles.first { $0.id == id }?.icon, at: down || over ? CGPoint(x: 0, y: -1) : d.point)
+        let distance = d.point.x - d.start.x, rise = d.point.y - d.start.y
+        if let i = model.tiles.firstIndex(where: { $0.id == id }) {
+            let center = CGPoint(x: (CGFloat(i) - CGFloat(model.tiles.count - 1) / 2) * pitch + distance, y: OverviewModel.top + StripLayout.padding + model.tileWidth / 2 + rise)
+            switch model.follow(.init(id: id, window: nil, isTile: true), model.tiles[i], width: model.tileWidth, at: d.point, center: center, ended: ended) {
+            case .here: break
+            case .away:
+                model.aim(id, nil, at: CGPoint(x: 0, y: -1))
+                isAway = true; dragged = id; dragDistance = distance; dragDown = rise; lowering = false
+                return
+            case .dropped(let isAccepted):
+                _ = model.takeAim()
+                withAnimation(isAccepted || reduceMotion ? nil : .snappy(duration: 0.2)) { dragged = nil; dragDistance = 0; dragDown = 0; lowering = false }
+                isAway = false
+                return
+            }
+        }
+        isAway = false
+        let down = d.point.y > model.lowerEdge
+        model.aim(id, model.tiles.first { $0.id == id }?.icon, at: down ? CGPoint(x: 0, y: -1) : d.point)
         let join = ended ? model.takeAim() : nil
         if let join {
             // Straight into the shared tile, in one step: nothing flies back to its old place.
@@ -520,13 +662,12 @@ public struct OverviewView: View {
             model.onJoin(id, nil, join.tile, join.side)
             return
         }
-        guard ended else { dragged = id; dragDistance = distance; dragDown = max(0, d.point.y - d.start.y); lowering = down; return }
+        guard ended else { dragged = id; dragDistance = distance; dragDown = model.hasDisplayAbove ? rise : max(0, rise); lowering = down; return }
         if down, id != AppID.desktop { model.notice = nil; model.onLower(id) }
         // Accepted: it is in the lower row by now. Otherwise it goes back to its place.
-        let flyBack = (down || over) && model.lowered != id && !reduceMotion
+        let flyBack = down && model.lowered != id && !reduceMotion
         withAnimation(flyBack ? .snappy(duration: 0.2) : nil) { dragged = nil; dragDistance = 0; dragDown = 0; lowering = false }
-        if over, id != AppID.desktop { model.carryBack(.init("Apps can only be moved or joined on the same display.")) }
-        if down || over { return }
+        if down { return }
         guard let from = model.tiles.firstIndex(where: { $0.id == id }) else { return }
         // Dropped before the mark appeared: the old meaning, by the middle of the tile.
         var ids = model.tiles.map(\.id)
@@ -549,58 +690,9 @@ public struct OverviewView: View {
         }
     }
 
-    // MARK: Other displays
-
+    /// Which display this is, if there are more.
     private func label(_ name: String) -> some View {
         Label(name, systemImage: "display").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white.opacity(0.8)).frame(height: 16)
-    }
-    /// Smaller, and only to go there: order, full screen, close and minimise belong to the display with the pointer.
-    private var others: some View {
-        VStack(spacing: 26) {
-            ForEach(model.others) { d in
-                let width = min(112, StripLayout.tileWidth(count: d.tiles.count, screenWidth: model.screenWidth))
-                VStack(spacing: 12) {
-                    label(d.name)
-                    HStack(spacing: StripLayout.gap) {
-                        ForEach(Array(d.tiles.enumerated()), id: \.element.id) { i, tile in
-                            let t = OverviewModel.Target.elsewhere(display: d.id, app: tile.id, onDesktop: false)
-                            TileView(tile: tile, width: width, isCurrent: i == d.current, highlighted: model.hovered == t, tintOpacity: model.tintOpacity, pressed: model.pressed == t)
-                                .overlay(there(t))
-                                .accessibilityAction { model.goElsewhere(t) }
-                        }
-                    }
-                    .padding(12)
-                    .glass(24)
-                    if !d.groups.isEmpty {
-                        VStack(spacing: 8) {
-                            ForEach(0..<((d.groups.count + 5) / 6), id: \.self) { row in
-                                HStack(spacing: 10) { ForEach(d.groups.dropFirst(row * 6).prefix(6)) { chip($0, d.id) } }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("overview")).minY } action: { model.othersTop = $0 }
-        .onDisappear { model.othersTop = .infinity }
-    }
-    private func there(_ t: OverviewModel.Target) -> some View {
-        MouseArea(onHover: { hover(t, $0) }, onPress: { model.pressed = $0 ? t : nil }, onClick: { model.goElsewhere(t) })
-    }
-    private func chip(_ g: GroupModel, _ display: String) -> some View {
-        let t = OverviewModel.Target.elsewhere(display: display, app: g.id, onDesktop: true), on = model.hovered == t
-        return HStack(spacing: 8) {
-            Image(nsImage: g.icon).resizable().interpolation(.high).frame(width: 24, height: 24)
-            Text(g.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
-        }
-        .foregroundStyle(.white)
-        .padding(.vertical, 7).padding(.horizontal, 12)
-        .background(Capsule().fill(.white.opacity(on ? 0.2 : 0.08)))
-        .overlay { if on { Capsule().strokeBorder(Color.stripBlue, lineWidth: 2.5) } }
-        .opacity(g.isDimmed && !on ? 0.5 : 1)
-        .fixedSize()
-        .overlay(there(t))
-        .accessibilityElement(children: .combine).accessibilityAddTraits(.isButton).accessibilityAction { model.goElsewhere(t) }
     }
 
     // MARK: Windows on the desktop
@@ -622,14 +714,14 @@ public struct OverviewView: View {
         return VStack(spacing: 8) {
             Image(nsImage: g.icon).resizable().interpolation(.high).frame(width: 52, height: 52)
             Text(g.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
-            Text(model.isLowered(g.id) ? "Leaving full screen…" : g.isDimmed ? "Minimised or hidden" : g.count == 1 ? "1 window" : "\(g.count) windows")
+            Text(model.arriving == g.id ? "Moving here…" : model.isLowered(g.id) ? "Leaving full screen…" : g.isDimmed ? "Minimised or hidden" : g.count == 1 ? "1 window" : "\(g.count) windows")
                 .font(.system(size: 11)).foregroundStyle(.white.opacity(0.65))
         }
         .foregroundStyle(.white)
         .padding(.vertical, 14).padding(.horizontal, 8)
         .frame(maxWidth: 170)
         .background(shape.fill(.white.opacity(on || model.expandedGroup == g.id ? 0.2 : 0.08)))
-        .opacity(model.isLowered(g.id) ? 0.75 : isCarried(g.id) || model.working == target ? 0.3 : g.isDimmed && !on ? 0.5 : 1)
+        .opacity(model.isLowered(g.id) || model.arriving == g.id ? 0.75 : isCarried(g.id) || model.working == target ? 0.3 : g.isDimmed && !on ? 0.5 : 1)
         .overlay { if on { shape.strokeBorder(Color.stripBlue, lineWidth: 3).shadow(color: .stripBlue.opacity(0.9), radius: 8) } }
         .scaleEffect(model.pressed == target ? 0.97 : on ? 1.05 : 1)
         .animation(reduceMotion ? nil : .snappy(duration: 0.14), value: on)
@@ -696,8 +788,6 @@ struct MergingTile: View {
     let comer: PairSide?
     @State private var arrived = false
     @State private var apart = false
-    @State private var progress = 0.0
-    /// About how long it takes. The frame gets slower towards the end, and never claims to be done.
     let seconds: Double
 
     var body: some View {
@@ -707,15 +797,14 @@ struct MergingTile: View {
             ZStack { ForEach(Array(tile.parts.prefix(2).enumerated()), id: \.element.id) { i, p in half(p).offset(x: place(i)) } }
                 .frame(width: width, height: width).clipShape(shape)
             shape.strokeBorder(.white.opacity(0.18), lineWidth: line)
-            shape.inset(by: line / 2).trim(from: 0, to: progress).stroke(Color.stripBlue, style: .init(lineWidth: line, lineCap: .round))
+            ProgressEdge(width: width, seconds: seconds)
         }
         .frame(width: width, height: width)
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore).accessibilityLabel(tile.name)
         .onAppear {
-            if sample { arrived = true; apart = comer == nil; progress = 0.55; return }
+            if sample { arrived = true; apart = comer == nil; return }
             withAnimation(reduceMotion ? nil : .spring(duration: 0.45, bounce: 0.18)) { arrived = true }
-            withAnimation(.timingCurve(0.2, 0.35, 0.6, 1, duration: seconds)) { progress = 0.95 }
             guard !reduceMotion else { return }
             withAnimation(.easeInOut(duration: 0.9).delay(0.5).repeatForever(autoreverses: true)) { apart = true }
         }
@@ -737,6 +826,23 @@ struct MergingTile: View {
         .background { if let i = p.picture { Image(nsImage: i).resizable().aspectRatio(contentMode: .fill).frame(width: w, height: h).clipped().overlay(.black.opacity(0.5)).clipShape(shape) } }
         .background(shape.fill(Color(white: 0.2)))
         .overlay(shape.strokeBorder(.white.opacity(0.22), lineWidth: 1))
+    }
+}
+
+/// The frame of a tile fills while macOS works. It gets slower towards the end, and never claims to be done.
+struct ProgressEdge: View {
+    @Environment(\.isSampleRendering) private var sample
+    let width: CGFloat
+    /// About how long it takes.
+    let seconds: Double
+    @State private var progress = 0.0
+    var body: some View {
+        let line = max(2, width * 0.022)
+        RoundedRectangle(cornerRadius: width * 0.15, style: .continuous).inset(by: line / 2).trim(from: 0, to: progress)
+            .stroke(Color.stripBlue, style: .init(lineWidth: line, lineCap: .round))
+            .frame(width: width, height: width)
+            .allowsHitTesting(false)
+            .onAppear { if sample { progress = 0.55 } else { withAnimation(.timingCurve(0.2, 0.35, 0.6, 1, duration: seconds)) { progress = 0.95 } } }
     }
 }
 

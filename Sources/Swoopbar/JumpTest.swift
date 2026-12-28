@@ -22,6 +22,7 @@ final class JumpTest: NSObject, NSApplicationDelegate {
                 do {
                     if CommandLine.arguments.contains("--jump-test") { try await all() }
                     if CommandLine.arguments.contains("--join-dry") { dryJoin() } else if CommandLine.arguments.contains("--join-test") { try await join() }
+                    else if CommandLine.arguments.contains("--move-test") { try await move() }
                     else if CommandLine.arguments.contains("--panel-test") { try await panel() } else { try await windows() }
                 } catch { note("STOPPED: \((error as? Stop)?.why ?? "\(error)")") }
                 closeTestWindow()
@@ -137,6 +138,10 @@ final class JumpTest: NSObject, NSApplicationDelegate {
     @MainActor private func dryJoin() {
         let s = state
         note("dry: offered \(SpacesJoiner.isOffered), Mission Control open \(InstantSpaces.missionControlIsOpen), Spaces \(s.order.count), full screen \(s.places.count)")
+        for d in NSScreen.screens {
+            let l = spaces.snapshot(display: d.uuid).all.first { $0.display == d.uuid }
+            note("dry: display \((d.uuid ?? "-").prefix(4)) \(d.frame) scale \(d.backingScaleFactor), its own Spaces \(l != nil), showing \(l?.current ?? 0)")
+        }
         for n in Self.names { note("dry: \(n) there \(FileManager.default.isExecutableFile(atPath: Self.program(n).path))") }
     }
     private static let names = ["PairA", "PairB", "PairC"]
@@ -219,6 +224,53 @@ final class JumpTest: NSObject, NSApplicationDelegate {
         note("one back to the desktop: \(down)")
         try await pause(0.6, false)
         try await round("from the desktop, left", r[2], r[0], .left, .safe, fromDesktop: true)
+    }
+    // MARK: From one display to another, with one window of its own
+
+    /// Needs two displays with their own Spaces. Both are covered like by the overview. About half a minute.
+    @MainActor private func move() async throws {
+        let start = state, other = NSScreen.screens.compactMap(\.uuid).first { d in d != start.display && start.all.contains { $0.display == d } }
+        guard let other, let a = NSScreen.with(uuid: start.display), let b = NSScreen.with(uuid: other) else { note("needs two displays, each with its own Spaces"); return }
+        try await quiet()
+        let maker = FullScreenMaker(spaces: spaces, instant: instant) { true }, homes = start.all.map { ($0.display, $0.current) }
+        note("displays \(a.frame) scale \(a.backingScaleFactor), \(b.frame) scale \(b.backingScaleFactor), showing \(homes.map { $0.1 ?? 0 })")
+        let p = Process()
+        p.executableURL = Self.program("PairA"); p.arguments = ["--pair-window"]
+        try p.run()
+        pairApps.append(p)
+        try await pause(2, true)
+        let pid = p.processIdentifier
+        guard let w = (CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []).first(where: {
+            $0[kCGWindowOwnerPID as String] as? Int32 == pid && Int(($0[kCGWindowBounds as String] as? [String: Double])?["Width"] ?? 0) == 640
+        })?[kCGWindowNumber as String] as? Int else { throw Stop(why: "no test window") }
+        func at() -> (display: String, full: Int?)? {
+            let all = spaces.snapshot(display: start.display).all
+            if let d = all.first(where: { $0.spaces.contains { $0.windows.contains { $0.id == w } } }) { return (d.display, d.spaces.first { $0.windows.contains { $0.id == w } }?.id) }
+            let s = spaces.space(ofWindow: w)
+            return all.first { $0.spaces.contains { $0.id == s } }.map { ($0.display, nil) }
+        }
+        let covers = [OverviewPanel(), OverviewPanel()]
+        for (c, s) in zip(covers, [a, b]) { c.place(s.frame, reason: "cover", takesKeyboard: false); c.model.startMerging(["test"], "Test: moving one window of its own between the displays"); c.letThrough(true) }
+        defer { covers.forEach { $0.hide("test over") } }
+        try await pause(0.4, true)
+        note("both covers on the screen: \(covers.map { Self.isOnTop($0.window) })")
+        let small = "minimised, as a window"
+        for (name, full) in [("window, as a window", false), ("window, to full screen", true), ("full screen, to full screen", true), ("full screen, as a window", false), (small, false)] {
+            guard let from = at() else { throw Stop(why: "the window is on no display") }
+            let to = from.display == start.display ? other : start.display, t = now
+            if name == small { note("minimise: \(await maker.perform(.minimize, .init(pid: pid, window: w, element: nil), on: from.display))") }
+            let m = WindowMover(maker: maker, spaces: spaces, window: .init(pid: pid, window: w, element: nil, fullScreenSpace: from.full), id: w, from: from.display, to: to) { $0.order.first(where: $0.desktopIDs.contains) }
+            var looks = 0, gaps = 0
+            let watch = Task { @MainActor in while !Task.isCancelled { looks += 1; if !covers.allSatisfy({ Self.isOnTop($0.window) }) { gaps += 1 }; try? await Task.sleep(nanoseconds: 30_000_000) } }
+            let o = await WindowMove.run(fullScreen: full, in: m)
+            watch.cancel()
+            let end = at()
+            note("\(name): \(o) ms=\(Int((now - t) * 1000))\(m.stages) | on the other display \(end?.display == to), full screen \(end?.full != nil), frame \(WindowMover.bounds(w) ?? .zero) | covers: \(looks) looks, \(gaps) not on top")
+            if o == .stuck { throw Stop(why: "stuck") }
+            try await pause(0.5, true)
+        }
+        p.terminate(); try? await pause(1, false)
+        for (d, home) in homes { if let home, spaces.snapshot(display: d).all.first(where: { $0.display == d })?.current != home { note("home on \(d.prefix(4)): \(await maker.go(home, on: d))") } }
     }
     /// Above every window of the Dock and the window manager, and really on the screen.
     private static func isOnTop(_ w: NSWindow) -> Bool {

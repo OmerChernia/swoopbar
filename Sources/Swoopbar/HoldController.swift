@@ -108,7 +108,7 @@ final class HoldController: UsesServices {
                 if showed { strip.hide("app gone") }
                 return
             }
-            if overviewWasOpen, overview.overview.isOpen { overview.leave("jump") { [jumper] in jumper.jump(to: id, on: display, landed: $0) } }
+            if overviewWasOpen, overview.overview.isOpen { overview.leave("jump", on: display) { [jumper] in jumper.jump(to: id, on: display, landed: $0) } }
             else { services.cover(with: strip.host, hide: { [strip] in strip.hide("jump over") }) { [jumper] in jumper.jump(to: id, on: display, landed: $0) } }
         }
     }

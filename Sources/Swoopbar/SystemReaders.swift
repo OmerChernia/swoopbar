@@ -130,6 +130,16 @@ extension NSScreen {
         CGWarpMouseCursorPosition(CGPoint(x: b.midX, y: b.midY))
         CGAssociateMouseAndMouseCursorPosition(1)        // or macOS holds the pointer still for a moment
     }
+    /// Dock swipes move the display that has the pointer. Lends it to another one; the result puts it back. nil if it is there already.
+    static func lendPointer(to display: String?) -> (() -> Void)? {
+        guard let display, let screen = with(uuid: display), underCursor?.uuid != display, let place = CGEvent(source: nil)?.location else { return nil }
+        screen.takePointer()
+        return {
+            guard underCursor?.uuid == display else { return }       // moved on by hand
+            CGWarpMouseCursorPosition(place)
+            CGAssociateMouseAndMouseCursorPosition(1)
+        }
+    }
     var uuid: String? {
         guard let n = deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID,
               let u = CGDisplayCreateUUIDFromDisplayID(n)?.takeRetainedValue() else { return nil }

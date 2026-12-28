@@ -37,9 +37,10 @@ final class FullScreenMaker {
     /// Work of several steps compares it, because each step starts afresh.
     private(set) var cancels = 0
 
-    @MainActor func make(_ t: Target) async -> Outcome {
+    /// `display` is where the window is; the one under the pointer if it is not named.
+    @MainActor func make(_ t: Target, on display: String? = nil) async -> Outcome {
         isRunning = true; isCancelled = false
-        display = NSScreen.underCursor?.uuid
+        self.display = display ?? NSScreen.underCursor?.uuid
         defer { isRunning = false }
         guard let app = NSRunningApplication(processIdentifier: t.pid) else { return .failed("app gone") }
         let start = state
@@ -78,9 +79,9 @@ final class FullScreenMaker {
         return .done(space: made)
     }
 
-    @MainActor func perform(_ action: Action, _ t: Target) async -> Outcome {
+    @MainActor func perform(_ action: Action, _ t: Target, on display: String? = nil) async -> Outcome {
         isRunning = true; isCancelled = false
-        display = NSScreen.underCursor?.uuid
+        self.display = display ?? NSScreen.underCursor?.uuid
         let began = now
         stages = ""
         func stage(_ s: String) { stages += " \(s)=\(Int((now - began) * 1000))" }
@@ -148,6 +149,10 @@ final class FullScreenMaker {
         let s = state
         return s.all.flatMap(\.spaces).contains { $0.windows.contains { $0.id == window } } || spaces.desktopWindows(s).contains { $0.id == window }
     }
+    @MainActor func reach(_ space: Int, _ app: NSRunningApplication, on display: String) async -> Bool {
+        self.display = display
+        return await reach(space, app)
+    }
     @MainActor func reach(_ space: Int, _ app: NSRunningApplication) async -> Bool {
         if state.current?.id == space { return true }
         if await go(space) { return true }
@@ -161,15 +166,23 @@ final class FullScreenMaker {
     }
 
     /// macOS shows the new Space by itself; if it did not, go there. Then the app gets the keyboard.
-    @MainActor func finish(on space: Int, pid: pid_t) async {
+    @MainActor func finish(on space: Int, pid: pid_t, display: String? = nil) async {
+        if let display { self.display = display }
         let there = await wait(1.5) { self.state.current?.id == space || self.isCancelled }
         if isCancelled { return }
         if !there { _ = await go(space) }
         if !isCancelled { NSRunningApplication(processIdentifier: pid)?.activate(options: []) }
     }
 
+    @MainActor func go(_ space: Int, on display: String) async -> Bool {
+        self.display = display
+        return await go(space)
+    }
     @MainActor private func go(_ space: Int) async -> Bool {
         guard wantsInstant(), InstantSpaces.isAllowed else { return false }
+        let giveBack = NSScreen.lendPointer(to: display)
+        if giveBack != nil { await pause(0.03) }        // so that the Dock knows where the pointer is
+        defer { giveBack?() }
         return await withCheckedContinuation { c in instant.go(to: space, on: display) { ok, _ in c.resume(returning: ok) } }
     }
     @MainActor func pause(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)) }
@@ -185,7 +198,7 @@ final class FullScreenMaker {
         await withCheckedContinuation { c in queue.async { c.resume(returning: work()) } }
     }
     private func canBeFullScreen(_ e: AXUIElement) async -> Bool { await canSet(e, "AXFullScreen") }
-    private func canSet(_ e: AXUIElement, _ attribute: String) async -> Bool {
+    func canSet(_ e: AXUIElement, _ attribute: String) async -> Bool {
         await ax {
             var can = DarwinBoolean(false)
             return AXUIElementIsAttributeSettable(e, attribute as CFString, &can) == .success && can.boolValue

@@ -287,34 +287,105 @@ expect("hover never changes the current mark", steady && currents.isEmpty)
 pointer(0, true); spin(0.3); expect("the pointer's mark shows on the current tile too", picture(of: 0) != quiet && m.current == 0)
 pointer(0, false); spin(0.4); expect("and leaves the current mark as it was", picture(of: 0) == quiet)
 watching.forEach { $0.cancel() }
-// A second display.
-m.onElsewhere = { got.append("elsewhere \($0) \($1) \($2)") }
-let single = picture(of: 0)
-m.displayName = "One"; m.others = [DisplayModel(id: "D2", name: "Two", tiles: Array(m.tiles.prefix(2)), current: 1, groups: [m.groups[0]])]
-spin(0.4); expect("a second display moves nothing on the first", picture(of: 0) == single)
-var spot: NSPoint?, chipSpot: NSPoint?
-for y in stride(from: size.height - 420, to: 20, by: -8) {
-    for x in [size.width / 2 - 60, size.width / 2] {
-        let p = NSPoint(x: x, y: y)
-        overview.window.contentView?.hitTest(p)?.mouseMoved(with: NSEvent.mouseEvent(with: .mouseMoved, location: p, modifierFlags: [], timestamp: 0, windowNumber: overview.window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!)
-        if spot == nil, m.hovered == .elsewhere(display: "D2", app: m.tiles[0].id, onDesktop: false) { spot = NSPoint(x: x, y: y - 20) }
-        if chipSpot == nil, m.hovered == .elsewhere(display: "D2", app: m.groups[0].id, onDesktop: true) { chipSpot = NSPoint(x: x, y: y - 6) }
-    }
+// Two displays: the second is smaller, to the left of the first and lower, so its coordinates differ in both directions.
+let far = NSRect(x: place.minX - 1200, y: place.minY - 90, width: 1200, height: 780)
+let there = OverviewPanel(), n = there.model, link = OverviewLink()
+there.host.problem = { w, _ in w.isVisible ? nil : "test" }
+func colored(_ c: NSColor) -> NSImage { NSImage(size: NSSize(width: 256, height: 256), flipped: false) { r in c.setFill(); NSBezierPath(roundedRect: r.insetBy(dx: 20, dy: 20), xRadius: 50, yRadius: 50).fill(); return true } }
+let colors: [String: NSColor] = ["a": .systemRed, "b": .systemOrange, "c": .systemGreen, "d": .systemPurple, "x": .systemTeal, "y": .systemPink, "g1": .systemYellow, "g2": .systemBrown, "h1": .systemIndigo]
+func named(_ id: String) -> TileModel { TileModel(id: id, name: "App \(id.uppercased())", icon: colored(colors[id]!), tint: RGB(0.4, 0.45, 0.55)) }
+func box(_ id: String, _ count: Int) -> GroupModel { GroupModel(id: id, name: "App \(id.uppercased())", icon: colored(colors[id]!), count: count) }
+func reset() {
+    for x in [m, n] { x.finishWorking(); x.isTravelling = false; x.uncover(); x.carryBack(); x.hovered = nil; x.expandedGroup = nil }
+    m.tiles = ["a", "b", "c", "d"].map(named); m.groups = [box("g1", 1), box("g2", 2)]; m.current = 0
+    n.tiles = ["x", "y"].map(named); n.groups = [box("h1", 1)]; n.current = 0
+    spin(0.45); got = []
 }
-func sendNow(_ type: NSEvent.EventType, _ p: NSPoint) {
-    app.postEvent(NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: overview.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!, atStart: false)
+m.displayName = "Large"; n.displayName = "Small"; m.joinable = { _ in [] }
+n.onTile = { got.append("there tile " + $0) }; n.onClose = { got.append("there close " + $0) }
+var accepts = true
+link.onMove = { got.append("move \($0.id) \($0.window.map(String.init) ?? "-") \($0.isTile) \($1)>\($2) \($3)"); return accepts }
+there.place(far, reason: "test", takesKeyboard: false)
+link.members = [.init(model: m, id: "L", frame: place), .init(model: n, id: "S", frame: far)]
+reset()
+/// Window coordinates of the first panel for a point of the second, given from its middle and top like the drag sees it.
+func onFar(_ x: CGFloat, _ y: CGFloat) -> NSPoint { NSPoint(x: far.midX + x - place.minX, y: far.maxY - y - place.minY) }
+func now(_ type: NSEvent.EventType, _ p: NSPoint, in w: NSWindow? = nil) {
+    let w = w ?? overview.window
+    app.postEvent(NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!, atStart: false)
     spin(0.06)
 }
-got = []; expect("its tiles and windows are found", spot != nil && chipSpot != nil)
-if let spot, let chipSpot {
-    sendNow(.leftMouseDown, spot); sendNow(.leftMouseUp, spot); expect("a click goes to the other display", got == ["elsewhere D2 \(m.tiles[0].id) false"])
-    sendNow(.leftMouseDown, chipSpot); sendNow(.leftMouseUp, chipSpot); expect("also to a window there", got == ["elsewhere D2 \(m.groups[0].id) true"])
-    sendNow(.leftMouseDown, tile(1)); sendNow(.leftMouseDragged, spot); sendNow(.leftMouseUp, spot); spin(0.3)
-    expect("a tile dropped on the other display goes back", got.isEmpty && !m.isFrozen)
-    sendNow(.leftMouseDown, spot); sendNow(.leftMouseDragged, tile(1)); sendNow(.leftMouseUp, tile(1)); spin(0.3)
-    expect("nothing can be dragged from there", got.isEmpty && !m.isFrozen)
+/// Both panels side by side, as the displays are arranged.
+func both(_ name: String) {
+    typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+    guard let s = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage") else { return }
+    let all = place.union(far), c = CGContext(data: nil, width: Int(all.width), height: Int(all.height), bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    c.setFillColor(CGColor(gray: 0.35, alpha: 1)); c.fill(CGRect(origin: .zero, size: all.size))
+    for (w, f) in [(overview.window, place), (there.window, far)] {
+        guard let i = unsafeBitCast(s, to: Capture.self)(.null, 8, UInt32(w.windowNumber), 1)?.takeRetainedValue() else { print("no picture for", name); return }
+        let r = f.offsetBy(dx: -all.minX, dy: -all.minY).insetBy(dx: 2, dy: 2)
+        c.setFillColor(CGColor(srgbRed: 0.16, green: 0.2, blue: 0.27, alpha: 1)); c.fill(r); c.draw(i, in: r)
+    }
+    try? NSBitmapImageRep(cgImage: c.makeImage()!).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "build/samples/\(name).png"))
 }
-m.others = []; m.displayName = nil; spin(0.3)
+both("displays-open")
+now(.leftMouseDown, NSPoint(x: far.width / 2 - 83, y: far.height - 60 - 16 - 78), in: there.window); now(.leftMouseUp, NSPoint(x: far.width / 2 - 83, y: far.height - 60 - 16 - 78), in: there.window)
+expect("a click in the second overview goes to its app", got == ["there tile x"])
+now(.leftMouseDown, tile(1)); now(.leftMouseDragged, tile(0)); now(.leftMouseDragged, NSPoint(x: 40, y: tile(0).y))
+expect("near the edge a part already shows on the other display", n.guest != nil && n.gap == nil && n.guest?.place == nil); spin(0.3); both("displays-drag-edge")
+let c1 = n.guest!.center, real = NSPoint(x: tile(1).x + (40 - tile(1).x), y: tile(1).y)
+expect("both halves are in one place", abs(far.midX + c1.x - (place.minX + real.x)) < 1 && abs(far.maxY - c1.y - (place.minY + real.y)) < 1)
+now(.leftMouseDragged, onFar(0, 150)); spin(0.3)
+expect("over the other row a gap opens there, and the first row is still", n.gap == 1 && m.gap == nil && m.join == nil && n.isFrozen && m.isFrozen); both("displays-drag-row")
+now(.leftMouseDragged, onFar(590, 150)); expect("far to the right of the row is its end", n.gap == 2)
+now(.leftMouseDragged, onFar(-590, 150)); expect("far to the left its start", n.gap == 0)
+now(.leftMouseDragged, onFar(100, 600)); spin(0.3); expect("below the row it becomes a window", n.guest?.place == .below && n.gap == nil); both("displays-drag-below")
+now(.leftMouseDragged, tile(2)); expect("back home the other display lets go", n.guest == nil && !n.isFrozen)
+now(.leftMouseUp, tile(2)); spin(0.2); expect("and a drop here reorders as ever", got == ["order acbd"])
+now(.leftMouseDown, tile(1)); now(.leftMouseDragged, onFar(0, 150)); now(.leftMouseUp, onFar(0, 150))
+expect("dropped in the other row", got == ["move b - true L>S row(1)"] && n.guest == nil && !m.isReordering)
+m.depart(.init(id: "b", window: nil, isTile: true)); n.arrive(named("b"), at: .row(1), "Moving App B to Small…  Click to stop."); spin(0.7)
+expect("shown there at once, gone here", m.tiles.map(\.id) == ["a", "c", "d"] && n.tiles.map(\.id) == ["x", "b", "y"] && m.isCovered && n.isCovered && n.isFrozen && m.isFrozen); both("displays-moving")
+now(.leftMouseDown, tile(1)); now(.leftMouseDragged, onFar(0, 150)); now(.leftMouseUp, onFar(0, 150)); expect("one move at a time", got.isEmpty)
+reset()
+now(.leftMouseDown, tile(1)); now(.leftMouseDragged, onFar(0, 600)); now(.leftMouseUp, onFar(0, 600)); expect("dropped below the other row", got == ["move b - true L>S below"])
+accepts = false
+now(.leftMouseDown, tile(1)); now(.leftMouseDragged, onFar(0, 150)); now(.leftMouseUp, onFar(0, 150)); spin(0.4)
+expect("refused, it goes back", got.count == 1 && !m.isFrozen && !n.isFrozen && m.tiles.count == 4)
+accepts = true; got = []
+m.tiles[2] = TileModel(pair: pairID, ["x", "c"].map { .init(id: $0, name: $0, icon: icon, tint: RGB(0.5, 0.5, 0.5)) }); spin(0.3)
+now(.leftMouseDown, tile(2)); now(.leftMouseDragged, onFar(0, 150)); expect("two joined apps find no gap", n.gap == nil && n.guest?.refusal != nil)
+now(.leftMouseUp, onFar(0, 150)); spin(0.3); expect("and the reason is shown where they were dropped", got.isEmpty && n.notice?.text.hasPrefix("Split") == true && !m.isFrozen)
+reset()
+var boxAt: NSPoint?
+for y in stride(from: size.height - 270, to: size.height - 460, by: -10) where boxAt == nil {
+    let p = NSPoint(x: size.width / 2 - 90, y: y)
+    overview.window.contentView?.hitTest(p)?.mouseMoved(with: NSEvent.mouseEvent(with: .mouseMoved, location: p, modifierFlags: [], timestamp: 0, windowNumber: overview.window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)!); spin(0.05)
+    if m.hovered == .group("g1") { boxAt = NSPoint(x: p.x, y: y - 20) }
+}
+if let boxAt {
+    now(.leftMouseDown, boxAt); now(.leftMouseDragged, onFar(40, 500)); spin(0.3); expect("a window can be carried over", n.guest?.place == .below && m.carry != nil); both("displays-window-below")
+    now(.leftMouseUp, onFar(40, 500)); expect("and dropped there", got == ["move g1 - false L>S below"] && m.carry == nil)
+    m.depart(.init(id: "g1", window: nil, isTile: false)); n.arrive(named("g1"), at: .below, "Moving…"); spin(0.3)
+    expect("shown below there at once", m.groups.map(\.id) == ["g2"] && n.groups.map(\.id) == ["g1", "h1"]); reset()
+    now(.leftMouseDown, boxAt); now(.leftMouseDragged, onFar(0, 150)); now(.leftMouseUp, onFar(0, 150)); expect("or into its row", got == ["move g1 - false L>S row(1)"])
+    m.carryBack(); spin(0.4); got = []
+} else { expect("a window group is there", false) }
+now(.leftMouseDown, tile(1)); now(.leftMouseDragged, onFar(0, 150)); link.members = []; spin(0.1)
+expect("a display that goes away ends the drag there", n.guest == nil && !n.isFrozen)
+now(.leftMouseUp, tile(1)); spin(0.3); expect("and nothing moves", got.isEmpty && !m.isFrozen)
+// Above and to the right, with a gap of nothing between them.
+for (name, f, p) in [("above", NSRect(x: place.minX + 200, y: place.maxY, width: 1000, height: 700), CGPoint(x: 0, y: 150)), ("right", NSRect(x: place.maxX, y: place.minY + 300, width: 900, height: 1600), CGPoint(x: -300, y: 700))] {
+    there.place(f, reason: "test", takesKeyboard: false)
+    link.members = [.init(model: m, id: "L", frame: place), .init(model: n, id: "S", frame: f)]; reset()
+    let to = NSPoint(x: f.midX + p.x - place.minX, y: f.maxY - p.y - place.minY)
+    now(.leftMouseDown, tile(3)); now(.leftMouseDragged, to); expect("a display \(name) is reached", n.guest?.place != nil)
+    now(.leftMouseUp, to); expect("and takes the drop", got == ["move d - true L>S \(name == "above" ? "row(1)" : "below")"])
+}
+// Only one overview has the keyboard; giving it to another closes nothing.
+got = []; overview.giveUpKeyboard(); overview.window.resignKey(); expect("handing over the keyboard closes nothing", got.isEmpty)
+link.members = []; there.hide("test")
+m.displayName = nil; spin(0.3)
 overview.hide("test"); spin(0.3)
 let plain = AppWindow.make("Test", Color.clear.frame(width: 100, height: 100))       // never shown
 expect("ordinary windows come to the Space in use", plain.collectionBehavior.contains([.moveToActiveSpace, .fullScreenAuxiliary]) && !plain.collectionBehavior.contains(.canJoinAllSpaces))

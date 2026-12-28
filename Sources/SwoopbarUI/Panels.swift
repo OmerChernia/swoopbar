@@ -175,15 +175,22 @@ public final class OverviewPanel {
             panel.contentView = view
             panel.onEscape = { if model.paletteTile != nil { model.paletteTile = nil } else { model.onClose("escape") } }
             panel.onLostKeyboard = { [weak self, weak panel] in
-                guard let self, let panel, panel === self.host.window, self.isOpen, !self.host.isRebuilding, !model.isBusy else { return }
+                guard let self, let panel, panel === self.host.window, self.isOpen, self.takesKeyboard, !self.host.isRebuilding, !model.isBusy else { return }
                 model.onClose("lost keyboard")
             }
             return panel
         }, front: { [weak self] in if self?.takesKeyboard ?? true { $0.makeKeyAndOrderFront(nil) } else { $0.orderFrontRegardless() } })
     }
-    public func show(on screen: NSScreen, reason: String) { place(screen.frame, reason: reason) }
-    /// Escape works again after another app was in front.
-    public func takeKeyboard() { if isOpen { host.window.makeKey() } }
+    /// With several displays only one overview has the keyboard.
+    public func show(on screen: NSScreen, reason: String, takesKeyboard: Bool = true) { place(screen.frame, reason: reason, takesKeyboard: takesKeyboard) }
+    /// Escape works again after another app was in front, or after the overview of another display had the keyboard.
+    public func takeKeyboard() {
+        takesKeyboard = true
+        (host.window as? Panel)?.takesKeyboard = true
+        if isOpen { host.window.makeKey() }
+    }
+    /// Another overview takes it next; losing it means nothing then.
+    public func giveUpKeyboard() { takesKeyboard = false; (host.window as? Panel)?.takesKeyboard = false }
     /// Clicks go through while Mission Control works behind it, and nothing makes a new panel meanwhile.
     public func letThrough(_ on: Bool) { host.isCovering = on; host.window.ignoresMouseEvents = on }
     public func place(_ frame: NSRect, reason: String, takesKeyboard: Bool = true) {
@@ -204,7 +211,7 @@ public final class OverviewPanel {
         model.visible = false
         model.paletteTile = nil
         model.hovered = nil; model.pressed = nil
-        model.carry = nil; model.notice = nil
+        model.carry = nil; model.notice = nil; model.guest = nil
         model.isReordering = false
         model.isTravelling = false
         model.finishWorking()

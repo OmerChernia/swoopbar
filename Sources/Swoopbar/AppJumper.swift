@@ -324,7 +324,8 @@ final class WindowRaiser {
         AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
     }
 
-    func windows(pid: pid_t, completion: @escaping ([WindowItem]) -> Void) {
+    /// `except` are window numbers to leave out: Accessibility also lists what shows on other displays.
+    func windows(pid: pid_t, except: Set<Int> = [], completion: @escaping ([WindowItem]) -> Void) {
         request += 1
         let r = request
         queue.async { [weak self] in
@@ -334,6 +335,7 @@ final class WindowRaiser {
             for (i, w) in (Self.value(app, kAXWindowsAttribute) as? [AXUIElement] ?? []).enumerated() {
                 AXUIElementSetMessagingTimeout(w, 0.7)
                 guard Self.value(w, "AXFullScreen") as? Bool != true else { continue }
+                if !except.isEmpty, let n = FullScreenMaker.number(w), except.contains(n) { continue }
                 found.append((w, WindowItem(id: i, title: Self.value(w, kAXTitleAttribute) as? String ?? "",
                                             isMinimized: Self.value(w, kAXMinimizedAttribute) as? Bool ?? false)))
             }

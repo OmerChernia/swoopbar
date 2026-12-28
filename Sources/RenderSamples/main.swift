@@ -120,14 +120,18 @@ o.carryBack(.init("This window has no full screen."))
 render(OverviewView(model: o), "overview-notice", CGSize(width: 1800, height: 900), colors: green)
 o.carryBack(.init("Opening a window in full screen needs \(Permission.control).", offersPermission: true))
 render(OverviewView(model: o), "overview-notice-permission", CGSize(width: 1800, height: 900), colors: green)
-// Two displays: the strip shows one of them, the overview both.
+// Two displays, each with an overview of its own.
 o.carryBack(); o.paletteTile = nil; o.windowList = .loading; o.tiles = Array(fixed[0..<7]); o.current = 2
 o.displayName = "Studio Display"
-let there = tiles([AppID.desktop, "com.apple.Maps", "com.apple.Terminal"])
-o.others = [DisplayModel(id: "2", name: "Built-in Retina Display", tiles: there, current: 1, groups: Array(o.groups[1...2]))]
-render(OverviewView(model: o), "overview-two-displays", CGSize(width: 1800, height: 1000), colors: green)
-o.hovered = .elsewhere(display: "2", app: "com.apple.Terminal", onDesktop: false); o.screenWidth = 1440
-render(OverviewView(model: o), "overview-two-displays-small", CGSize(width: 1440, height: 900), dark: false, colors: light)
+render(OverviewView(model: o), "overview-first-display", CGSize(width: 1800, height: 1000), colors: green)
+let there = tiles([AppID.desktop, "com.apple.Maps", "com.apple.Terminal"]), second = OverviewModel()
+second.tiles = there; second.current = 1; second.visible = true; second.tintOpacity = o.tintOpacity; second.screenWidth = 1440
+second.displayName = "Built-in Retina Display"; second.groups = Array(o.groups[1...2])
+render(OverviewView(model: second), "overview-second-display", CGSize(width: 1440, height: 900), dark: false, colors: light)
+render(HStack(alignment: .bottom, spacing: 24) {
+    OverviewView(model: second).frame(width: 1200, height: 680).clipped()
+    OverviewView(model: o).frame(width: 1600, height: 800).clipped()
+}, "overview-two-displays", CGSize(width: 2824, height: 800), colors: green)
 render(strip(there, 1, 1440, 0.5), "strip-second-display", CGSize(width: 1440, height: 260), colors: green)
 for dark in [true, false] {
     render(SettingsView(model: SettingsModel(tintStrength: 0.5, sensitivity: 4, launchAtLogin: false)), dark ? "settings-dark" : "settings",

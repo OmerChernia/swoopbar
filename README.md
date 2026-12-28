@@ -105,7 +105,7 @@ The still images are drawn by `swift run RenderSamples`, with made-up windows.
 
 This is a young project, used on two Macs so far. The first has macOS 27.2 and an MX Master 3S, the second
 macOS 26.6.2 and an M720. On the second one, installing, the trackpad and the thumb button worked. Window pictures and two
-displays were tried only on the first.
+displays were tried only on the first. Dragging from one display to another is new and has only been tested with made-up displays.
 
 | | Tried | Not tried |
 | --- | --- | --- |
@@ -122,11 +122,13 @@ If you use it on something else, please open an issue and say how it went.
 ![The overview with two displays](docs/overview-two-displays.png)
 
 - The bar opens on the display with the pointer and shows only the apps of that display. The other display stays as it is.
-- The overview shows every display in a group of its own, the one with the pointer first. Click an app in another group to go
-  there: the pointer moves to that display as well.
-- Reordering, full screen, close and minimise work in the first group. Dragging between displays is not possible yet.
+- The overview opens on every display, each with its own apps and windows. A click on an app goes there; a click beside the apps or Esc
+  closes all of them.
+- Drag an app or a window from one display to another. Dropped in the top row it opens there in full screen; dropped below the row it
+  becomes a window there. It keeps its size if it fits. If a step fails, it goes back to where it was.
+- Two apps that share a screen have to be split before they can move, and an app that moved can be joined to another in a second drag.
 - Each display remembers its own order.
-- With "Displays have separate Spaces" turned off in macOS, all displays should share one list. This has not been tried yet.
+- With "Displays have separate Spaces" turned off in macOS, the overview opens only on the display with the pointer. This has not been tried yet.
 
 ## Permissions
 
