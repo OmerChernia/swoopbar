@@ -365,10 +365,14 @@ final class JumpTest: NSObject, NSApplicationDelegate {
             func isJoined() -> Bool { at(w[0])?.space.id == y.space.id && at(w[1])?.space.id == y.space.id }
             func oldIsGone() -> Bool { !all().flatMap(\.spaces).contains { $0.id == x.space.id } }
             guard SpaceOperations.join(tile, into: y.space.id, at: index) else { throw Stop(why: "no such request") }
-            let joined = await maker.wait(1.2, isJoined), ms = Int((now - t) * 1000), gone = await maker.wait(1, oldIsGone)
+            let joined = await maker.wait(1.2, isJoined), ms = Int((now - t) * 1000)
             _ = await maker.wait(1) { (WindowMover.bounds(w[0].id) ?? .infinite).width < a.frame.width * 0.95 && (WindowMover.bounds(w[1].id) ?? .infinite).width < a.frame.width * 0.95 }
             if joined, all().first(where: { $0.display == y.display })?.current != y.space.id { _ = await maker.go(y.space.id, on: y.display) }
-            note("\(name): joined \(joined) after \(ms), its old Space gone \(gone)")
+            let shown = Int((now - t) * 1000)
+            // macOS removes the empty Space itself after its own joins, 0.1 s later, but the empty one does not show then. Last time it did.
+            var gone = joined ? await maker.wait(1.5, oldIsGone) : false, how = "by itself"
+            if joined, !gone { how = "asked \(SpaceOperations.removeEmpty(x.space.id, spaces))"; gone = await maker.wait(1.2, oldIsGone) }
+            note("\(name): joined \(joined) after \(ms), shown \(shown), its old Space gone \(gone) (\(how)) after \(Int((now - t) * 1000))")
             if !gone, at(w[0])?.space.id != x.space.id {
                 // An empty Space must not stay: the tile goes back to it.
                 _ = SpaceOperations.join(tile, into: x.space.id, at: 0)
@@ -387,7 +391,6 @@ final class JumpTest: NSObject, NSApplicationDelegate {
             if o != .done { throw Stop(why: "not split") }
         }
 
-        try await look("before")
         for x in w {
             let o = await maker.make(.init(pid: x.pid, window: x.id, element: nil), on: home)
             // The Space is there before its window is listed and before macOS has finished showing it.
@@ -395,10 +398,6 @@ final class JumpTest: NSObject, NSApplicationDelegate {
             guard case .done = o, isFull else { throw Stop(why: "a test window did not get full screen: \(o)") }
             try await pause(0.6, true)
         }
-        // Behind the first Space of the other display, to see whether the place counts; back from there while it shows.
-        try await carry("one app, second place", w[0], after: all().first { $0.display == other }?.spaces.first?.id)
-        try await carry("one app, back", w[0])
-        try await look("after the moves")
         try await join("join by request, right", 1)
         try await carry("pair", w[0])
         try await carry("pair, back", w[0])

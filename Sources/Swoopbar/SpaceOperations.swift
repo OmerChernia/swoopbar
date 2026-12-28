@@ -55,11 +55,27 @@ enum SpaceOperations {
         _ = o.perform(perform)
         return true
     }
+    nonisolated(unsafe) private static let remover = Kind("SLSBridgedSpaceDestroyOperation", "initWithSpaceID:", "@24@0:8Q16")
+    private static func removing(_ space: Int) -> NSObject? {
+        guard space > 0 else { return nil }
+        return remover?.object { f, o, s in
+            typealias Make = @convention(c) (Unmanaged<AnyObject>, Selector, UInt64) -> Unmanaged<AnyObject>?
+            return unsafeBitCast(f, to: Make.self)(o, s, UInt64(space))
+        }
+    }
+    /// Asks for an empty full-screen Space to go, as macOS does itself 0.1 s after a join. Refused here if it shows or holds anything.
+    @MainActor static func removeEmpty(_ space: Int, _ spaces: SpaceReader) -> Bool {
+        let all = spaces.snapshot(display: nil).all
+        guard let s = all.flatMap(\.spaces).first(where: { $0.id == space }), s.kind == .fullScreen, s.windows.isEmpty, !all.contains(where: { $0.current == space }),
+              !spaces.tiles().contains(where: { $0.space == space }), let o = removing(space) else { return false }
+        _ = o.perform(perform)
+        return true
+    }
     /// Makes each kind and reads it back, without asking for anything.
     static var isReadBack: Bool {
         (0..<50).allSatisfy { n in
-            guard let a = moving(4000 + n, "no display", 3), let b = joining(5000 + n, 6000 + n, 1) else { return false }
-            return a.value(forKey: "spaceID") as? Int == 4000 + n && a.value(forKey: "displayIdentifier") as? String == "no display" && a.value(forKey: "index") as? Int == 3
+            guard let a = moving(4000 + n, "no display", 3), let b = joining(5000 + n, 6000 + n, 1), let c = removing(7000 + n) else { return false }
+            return c.value(forKey: "spaceID") as? Int == 7000 + n && a.value(forKey: "spaceID") as? Int == 4000 + n && a.value(forKey: "displayIdentifier") as? String == "no display" && a.value(forKey: "index") as? Int == 3
                 && b.value(forKey: "tileID") as? Int == 5000 + n && b.value(forKey: "parentID") as? Int == 6000 + n && b.value(forKey: "index") as? Int == 1
         }
     }
