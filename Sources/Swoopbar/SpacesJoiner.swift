@@ -275,6 +275,136 @@ import SwoopbarCore
         }
         throw Failed(why: why)
     }
+#if DEBUG       // not proven yet, so only for the test
+    // MARK: Carrying a full-screen Space to another display
+
+    /// The thumbnail goes from the bar of this display to a free place in the bar of the other, so the app stays in full screen.
+    /// `name` has to be in the name of its thumbnail and of no other.
+    func carry(window: Int, named name: String, to target: String) async -> Outcome {
+        guard let toggle = Self.toggle, let n = NSScreen.with(uuid: target)?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID else { return .failed("no way", asBefore: true) }
+        let r = CGDisplayBounds(n), there = SpacesBar.Box(x: r.minX, y: r.minY, width: r.width, height: r.height)
+        func list() -> [Int] { spaces.snapshot(display: display).all.first { $0.display == target }?.spaces.map(\.id) ?? [] }
+        func arrived() -> Int? { spaces.snapshot(display: display).all.first { $0.display == target }?.spaces.first { $0.windows.contains { $0.id == window } }?.id }
+        for _ in 0..<50 where Self.buttonIsDown { await pause(0.02) }
+        guard !Self.buttonIsDown, await read() == nil, !InstantSpaces.missionControlIsOpen else { return .failed("a button is held or Mission Control is open", asBefore: true) }
+        guard let own = spaces.snapshot(display: display).here?.spaces.first(where: { $0.kind == .fullScreen && $0.windows.map(\.id) == [window] })?.id else { return .failed("not alone in a full-screen Space", asBefore: true) }
+        let before = order, beforeThere = list(), home = CGEvent(source: nil)?.location
+        hands.start()
+        guard hands.isHolding else { return .failed("no hold on the mouse", asBefore: true) }
+        defer {
+            hands.stop()
+            if hands.moves > 0 { stages += " handmoves(\(hands.moves))" }
+            if let home { CGWarpMouseCursorPosition(home); CGAssociateMouseAndMouseCursorPosition(1) }
+        }
+        do {
+            try await open(toggle)
+            try await lift(own, name, onto: there, beforeThere.count)
+            stage("dropped")
+            for _ in 0..<50 where arrived() == nil { await pause(0.04) }
+            guard let space = arrived() else { throw Failed(why: "dropped, still on its display") }
+            stage("moved")
+            stages += space == own ? " sameSpace" : " newSpace"
+            // Its thumbnail leads there, once the bar has all of them.
+            for _ in 0..<12 {
+                let ids = list()
+                if let i = ids.firstIndex(of: space), let bar = await read(there), bar.elements.count == ids.count {
+                    nonisolated(unsafe) let e = bar.elements[i]
+                    let ok = await withCheckedContinuation { c in DispatchQueue.global().async { c.resume(returning: AXUIElementPerformAction(e, kAXPressAction as CFString) == .success) } }
+                    stages += ok ? " pressed" : " notpressed"
+                    break
+                }
+                await pause(0.05)
+            }
+            for _ in 0..<30 { if await read() == nil { break }; await pause(0.04) }
+            _ = await close()
+            stage("left")
+            return .joined(space: space)
+        } catch {
+            let closed = await close()
+            if let space = arrived() { stage("late"); return .joined(space: space) }
+            let kept = closed && order == before && list() == beforeThere
+            if error is Cancelled { stage("cancelled"); if kept { return .cancelled } }
+            return .failed((error as? Failed)?.why ?? "cancelled", asBefore: kept)
+        }
+    }
+    private func read(_ b: SpacesBar.Box) async -> Bar? {
+        await withCheckedContinuation { c in DispatchQueue.global(qos: .userInitiated).async { c.resume(returning: Self.read(b)) } }
+    }
+    private func lift(_ own: Int, _ name: String, onto there: SpacesBar.Box, _ count: Int) async throws {
+        guard let bar = await read(), let first = row(bar), let raw = bar.raw.first else { throw Failed(why: "the row is not where it should be") }
+        let s = spaces.snapshot(display: display), ids = s.order, names = first.map(\.name)
+        let apps = ids.map { id in s.here?.spaces.first { $0.id == id }?.windows.compactMap { NSRunningApplication(processIdentifier: $0.pid)?.localizedName } ?? [] }
+        if let doubt = SpacesBar.doubt(names: names, apps: apps) { throw Failed(why: doubt) }
+        // Certain only if its place and its name say the same, and no other has that name.
+        guard let i = ids.firstIndex(of: own), names.indices.filter({ names[$0].contains(name) }) == [i] else { throw Failed(why: "its thumbnail is not certain") }
+        guard SpacesBar.canGrab(first[i].box, in: bounds) else { throw Failed(why: "the thumbnail is not in reach") }
+        let share = abs(first[0].box.x - raw.position.x) < 1 ? 0 : 0.5        // whether a position is the corner or the middle
+        func other() async -> [SpacesBar.Thumbnail]? {
+            await read(there)?.raw.map { r in .init(name: r.name, box: .init(x: r.position.x - r.width * share, y: r.position.y - r.height * share, width: r.width, height: r.height)) }
+        }
+        let otherFirst = await other()
+        stages += " bars(\(ids.count) here, \(otherFirst.map { "\($0.count)" } ?? "none") there, \(otherFirst?.first.map { "\(Int($0.box.width))x\(Int($0.box.height)) at y \(Int($0.box.y - there.y))" } ?? "-"))"
+        guard otherFirst == nil || otherFirst?.count == count else { throw Failed(why: "the other bar does not fit its Spaces") }
+
+        let start = SpacesBar.middle(first[i].box), wait = SpacesBar.Point(x: there.x + there.width - 150, y: there.y + 60)
+        let open = otherFirst.flatMap { t in t.allSatisfy { SpacesBar.canGrab($0.box, in: there) } ? SpacesBar.landing(t, in: there) : nil }
+        guard let way = SpacesBar.way(from: start, on: bounds, to: open ?? wait, on: there) else { throw Failed(why: "the displays do not touch") }
+        post(.mouseMoved, CGPoint(x: start.x, y: start.y - 6)); await pause(0.05)
+        post(.mouseMoved, CGPoint(start)); await pause(pace.hover); try await arrive()
+        guard let again = row(await read()), again.count == first.count, again[i] == first[i], !Self.buttonIsDown else { throw Failed(why: "the thumbnail moved") }
+        try check()
+        post(.leftMouseDown, CGPoint(start))
+        do {
+            await pause(pace.press)
+            for p in way { try check(); post(.leftMouseDragged, CGPoint(p)); await pause(0.016) }
+            try await arrive()
+            stage("there")
+            try await settle(otherFirst?.map(\.name), count, there, other)
+            post(.leftMouseUp, pointer ?? CGPoint(start))
+        } catch {
+            // Back the same way and let go on its own place.
+            for p in way.reversed() + [start] { post(.leftMouseDragged, CGPoint(p)); await pause(0.012) }
+            await pause(0.15)
+            post(.leftMouseUp, CGPoint(start))
+            await pause(0.3)
+            throw error
+        }
+    }
+    /// Waits over the free place until the other bar is open and rests, with all its thumbnails as before and none under the pointer.
+    private func settle(_ known: [String]?, _ count: Int, _ there: SpacesBar.Box, _ other: () async -> [SpacesBar.Thumbnail]?) async throws {
+        let from = now
+        var names = known, last: [SpacesBar.Thumbnail] = [], good = 0, why = "the other bar did not open", seen = 0
+        while now - from < 3 {
+            try check()
+            guard let row = await other(), let p = pointer else { good = 0; await pause(0.03); continue }
+            if names == nil, row.count == count { names = row.map(\.name) }
+            seen = max(seen, row.count)
+            let at = SpacesBar.Point(x: p.x, y: p.y)
+            var next = at
+            if !row.allSatisfy({ SpacesBar.canGrab($0.box, in: there) }) { why = "the other bar stayed closed"; good = 0 }
+            else if let names, let old = SpacesBar.residents(names, in: row) {
+                if let aim = SpacesBar.landing(old, in: there) {
+                    next = SpacesBar.follow(at, to: aim, limit: 40)
+                    let clear = !old.contains { $0.box.covers(x: at.x, margin: 12) }
+                    good = next == aim && abs(aim.x - at.x) < 3 && clear && row == last ? good + 1 : 0
+                    why = "it did not rest on a free place"
+                } else { why = "no free place in the other bar"; good = 0 }
+            } else { why = "the other bar changed"; good = 0 }
+            last = row
+            // One point to and fro, as a resting hand does.
+            post(.leftMouseDragged, CGPoint(x: next.x + (good % 2 == 1 ? 1 : 0), y: next.y))
+            if good >= 4 {
+                try await arrive()
+                stages += " ready(\(seen) thumbnails, \(Int(row[0].box.width))x\(Int(row[0].box.height)))"
+                stage("rested")
+                return
+            }
+            await pause(0.02)
+        }
+        stages += " saw(\(seen))"
+        throw Failed(why: why)
+    }
+#endif
     /// Its thumbnail leads there. Otherwise closing does, if it was opened from one of the two.
     private func go(to space: Int) async {
         let ids = order

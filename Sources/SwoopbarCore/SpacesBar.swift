@@ -98,6 +98,49 @@ public enum SpacesBar {
     }
     public static func middle(_ b: Box) -> Point { b.middle }
 
+    // MARK: From the bar of one display to the bar of another
+
+    /// The way between two points on displays that touch: through the edge they share, never over a corner where there is no display,
+    /// because the pointer would stop there. nil if they do not touch.
+    public static func way(from a: Point, on d: Box, to b: Point, on e: Box, steps: Int = 24) -> [Point]? {
+        let inset = 12.0
+        func door(_ low: Double, _ high: Double, _ p: Double, _ q: Double) -> Double? {
+            high - low > 2 * inset ? min(max((p + q) / 2, low + inset), high - inset) : nil
+        }
+        var near: Point, far: Point
+        let toRight = abs(d.x + d.width - e.x) < 2, toLeft = abs(e.x + e.width - d.x) < 2
+        let down = abs(d.y + d.height - e.y) < 2, up = abs(e.y + e.height - d.y) < 2
+        if toRight || toLeft, let y = door(max(d.y, e.y), min(d.y + d.height, e.y + e.height), a.y, b.y) {
+            let edge = toRight ? e.x : d.x, s = toRight ? 1.0 : -1
+            near = .init(x: edge - s * 3, y: y); far = .init(x: edge + s * 3, y: y)
+        } else if down || up, let x = door(max(d.x, e.x), min(d.x + d.width, e.x + e.width), a.x, b.x) {
+            let edge = down ? e.y : d.y, s = down ? 1.0 : -1
+            near = .init(x: x, y: edge - s * 3); far = .init(x: x, y: edge + s * 3)
+        } else { return nil }
+        func length(_ p: Point, _ q: Point) -> Double { ((p.x - q.x) * (p.x - q.x) + (p.y - q.y) * (p.y - q.y)).squareRoot() }
+        func leg(_ p: Point, _ q: Point, _ n: Int) -> [Point] { (1...n).map { if $0 == n { return q }; let t = Double($0) / Double(n); return .init(x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t) } }
+        let first = follow(a, to: near, limit: 8), one = length(first, near), two = length(far, b), share = one / max(1, one + two)
+        let n = min(max(3, Int(Double(steps) * share)), max(3, steps - 3))
+        return [first] + leg(first, near, n) + [far] + leg(far, b, max(3, steps - n))
+    }
+    /// A free place in the bar after the last thumbnail, away from the button for a new desktop in the corner. On a thumbnail macOS would
+    /// join the two instead. nil if there is no room.
+    public static func landing(_ row: [Thumbnail], in display: Box) -> Point? {
+        guard let last = row.map(\.box).max(by: { $0.x < $1.x }) else { return nil }
+        let end = last.x + last.width, room = display.x + display.width - end - 110
+        return room < 30 ? nil : .init(x: end + min(room, last.width * 0.6), y: last.middle.y)
+    }
+    /// The thumbnails that were there before, among those that are there now, or nil if one is missing, renamed or in another place.
+    /// One more may have come: the one that is dragged.
+    public static func residents(_ before: [String], in now: [Thumbnail]) -> [Thumbnail]? {
+        guard now.count == before.count || now.count == before.count + 1 else { return nil }
+        for skip in now.count == before.count ? [-1] : Array(now.indices.reversed()) {
+            let left = now.enumerated().filter { $0.offset != skip }.map(\.element)
+            if left.map(\.name) == before { return left }
+        }
+        return nil
+    }
+
     /// Whether the Spaces that had nothing to do with it are still in the same order.
     public static func othersKept(_ before: [Int], _ after: [Int], except: Set<Int>) -> Bool {
         let was = before.filter { !except.contains($0) }, set = Set(was)
