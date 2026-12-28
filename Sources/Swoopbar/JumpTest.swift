@@ -288,7 +288,7 @@ final class JumpTest: NSObject, NSApplicationDelegate {
         try? await pause(1.5, false)
         for (d, home) in homes { if let home, spaces.snapshot(display: d).all.first(where: { $0.display == d })?.current != home { note("home on \(d.prefix(4)): \(await maker.go(home, on: d))") } }
         let end = spaces.snapshot(display: start.display).all
-        note("RESTORED: Spaces as before \(end.map { $0.spaces.map(\.id) } == start.all.map { $0.spaces.map(\.id) }), showing as before \(end.map(\.current) == start.all.map(\.current)), Mission Control open \(InstantSpaces.missionControlIsOpen)")
+        note("RESTORED: the same Spaces \(end.map { Set($0.spaces.map(\.id)) } == start.all.map { Set($0.spaces.map(\.id)) }), in the same order \(end.map { $0.spaces.map(\.id) } == start.all.map { $0.spaces.map(\.id) }), showing as before \(end.map(\.current) == start.all.map(\.current)), Mission Control open \(InstantSpaces.missionControlIsOpen)")
         if let failure { throw failure }
     }
     @MainActor private func directRounds(_ maker: FullScreenMaker, _ start: SpaceReader.Snapshot, _ other: String) async throws {
@@ -321,16 +321,18 @@ final class JumpTest: NSObject, NSApplicationDelegate {
             return nil
         }
         func rest() -> [[Int]] { all().map { $0.spaces.filter { s in !s.windows.contains { mine.contains($0.id) } }.map(\.id) } }
-        let before = rest()
+        var last = rest()
         /// After each step: nothing else has changed, or the test ends.
         func check(_ name: String, _ t: TimeInterval, _ said: String) async throws {
-            let ms = Int((now - t) * 1000), kept = rest() == before, sane = all().allSatisfy { $0.currentSpace != nil }
+            let ms = Int((now - t) * 1000), others = rest(), sane = all().allSatisfy { $0.currentSpace != nil }
+            let kept = others.count == last.count && zip(last, others).allSatisfy { $0 == $1 || SpaceMove.isRecentUse($0, $1) }, order = others == last ? "" : kept ? " (macOS moved the last used one)" : ""
+            last = others
             let where_ = w.map { x in at(x).map { "\($0.display == home ? "main" : "other")[\($0.index)] \(WindowMover.bounds(x.id).map { "\(Int($0.minX)) \(Int($0.width))x\(Int($0.height))" } ?? "-")" } ?? "no full screen" }
-            note("\(name): \(said) ms=\(ms) | \(where_.joined(separator: ", ")) | other Spaces kept \(kept), lists sane \(sane), on top \(covers.allSatisfy { Self.isOnTop($0.window) })")
+            note("\(name): \(said) ms=\(ms) | \(where_.joined(separator: ", ")) | other Spaces kept \(kept)\(order), lists sane \(sane), on top \(covers.allSatisfy { Self.isOnTop($0.window) })")
             inputFrom = now
             if !kept || !sane { throw Stop(why: "the other Spaces are not as before") }
             if InstantSpaces.missionControlIsOpen { throw Stop(why: "Mission Control stayed open") }
-            if now - began > 55 { throw Stop(why: "time") }
+            if now - began > 60 { throw Stop(why: "time") }
             try await pause(0.6, true)
         }
         func look(_ name: String) async throws {
@@ -382,6 +384,7 @@ final class JumpTest: NSObject, NSApplicationDelegate {
         // Behind the first Space of the other display, to see whether the place counts; back from there while it shows.
         try await carry("one app, second place", w[0], after: all().first { $0.display == other }?.spaces.first?.id)
         try await carry("one app, back", w[0])
+        try await look("after the moves")
         try await join("join by request, right", 1)
         try await carry("pair", w[0])
         try await carry("pair, back", w[0])
