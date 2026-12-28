@@ -40,7 +40,7 @@ when it comes from a browser, but not when it comes this way. So install it only
 
 ### Download it in the browser
 
-1. Get **Swoopbar-0.2.2.zip** from [Releases](https://github.com/OmerChernia/swoopbar/releases). Double-click it if your browser has not
+1. Get **Swoopbar-0.2.3.zip** from [Releases](https://github.com/OmerChernia/swoopbar/releases). Double-click it if your browser has not
    unpacked it, and drag Swoopbar to Applications.
 2. Open Swoopbar. macOS says that it could not check the app, and does not open it. Click **Done**, not Move to Trash.
 3. Within an hour, go to **System Settings > Privacy & Security**, scroll down to **Security**, and click **Open Anyway** next to the
@@ -78,7 +78,7 @@ again, unless you [sign the app yourself](#build).
 - **The overview.** A short click, or a three-finger tap, shows everything that is open. Drag sideways to reorder,
   drag up to make a window full screen, drag down to leave full screen.
 - **Two apps on one screen.** In the overview, drag an app onto the half of another one where you want it. Swoopbar opens Mission Control behind the
-  overview and drags one thumbnail onto the other for you, which takes a few seconds. For that time it holds the pointer; a click stops it.
+  overview and drags one thumbnail onto the other for you, which takes three to six seconds. For that time it holds the pointer; a click stops it.
   An app that is not full screen yet becomes so first. **Split** on a shared tile gives each app its own screen again.
 - **Close and minimise.** Point at an app or a window for its buttons, or click it with the wheel to close it.
   Closing presses the window's own red button, so apps still ask about unsaved work.
@@ -105,7 +105,8 @@ The still images are drawn by `swift run RenderSamples`, with made-up windows.
 
 This is a young project, used on two Macs so far. The first has macOS 27.2 and an MX Master 3S, the second
 macOS 26.6.2 and an M720. On the second one, installing, the trackpad and the thumb button worked. Window pictures and two
-displays were tried only on the first. Dragging from one display to another is new and has only been tested with made-up displays.
+displays were tried only on the first. Joining two apps and moving between displays
+are new in 0.2.3 and were tried only there, the moves with a test window.
 
 | | Tried | Not tried |
 | --- | --- | --- |
@@ -113,7 +114,7 @@ displays were tried only on the first. Dragging from one display to another is n
 | Mac | MacBook Pro with M1 and with M1 Pro | Other Macs. Intel has not even been built |
 | Mouse | MX Master 3S and M720 Triathlon over Bluetooth | Every other mouse |
 | Trackpad | The built-in one | Magic Trackpad |
-| Displays | The built-in one with one external, each with its own Spaces | Three or more, one shared set of Spaces, unplugging while in use |
+| Displays | The built-in one with one external, each with its own Spaces | Three or more, one shared set of Spaces, displays with different scales, unplugging while in use |
 
 If you use it on something else, please open an issue and say how it went.
 
@@ -202,6 +203,8 @@ control permission for your terminal. `--record-touches <file>` saves 75 seconds
 - A window that has no full screen of its own cannot be dragged up.
 - An app can be joined to one that fills a screen on the same display, and only if both show in Mission Control's row without scrolling.
   This was tried on macOS 27; where Mission Control does not allow it, nothing is changed.
+- Two apps on one screen cannot move to another display together. Split them first.
+- If the display you drag to shows a full-screen app, instant jumps must be on, so that Swoopbar can bring up its desktop first.
 - Some windows forbid pictures. Their tiles keep the colour.
 - A tile stands for an app. If an app has several full-screen windows, you cannot choose which one yet.
 

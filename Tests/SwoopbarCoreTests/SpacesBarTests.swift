@@ -63,6 +63,9 @@ import Testing
         #expect(zip(near, near.dropFirst()).allSatisfy { $0.x > $1.x } && zip(long, long.dropFirst()).allSatisfy { $0.x < $1.x })
         // Never a jump over a whole thumbnail.
         #expect(zip(long, long.dropFirst()).allSatisfy { $1.x - $0.x < 95 })
+        // Also at the quick pace, past seven others and back: under 60 steps of some 18 ms, and it still arrives slowly.
+        let quick = SpacesBar.path(from: b, to: .init(x: b.x + 1435, y: 20, width: 190, height: 129), side: .right, steps: 24), moves = zip(quick, quick.dropFirst()).map { abs($1.x - $0.x) }
+        #expect(quick.count <= 65 && moves.max()! < 60 && moves.last! < 10)
         // The other half: past it, and back from that side.
         let round = SpacesBar.path(from: a, to: b, side: .left), least = round.map(\.x).min()!
         #expect(round.last == SpacesBar.spot(b, .left) && least < b.x && least > b.x - b.width / 2 && round.last!.x > least)

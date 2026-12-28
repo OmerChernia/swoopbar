@@ -70,7 +70,8 @@ public enum SpacesBar {
     /// Where to let go: over the half that the app shall get.
     public static func spot(_ b: Box, _ side: PairSide) -> Point { .init(x: b.middle.x + b.width * (side == .left ? -0.25 : 0.25), y: b.middle.y) }
     /// The way of the pointer: a small first step, so that macOS sees a drag, then on to its half of the other thumbnail. If that is the
-    /// far half, it passes the thumbnail and comes back from that side. Longer ways take more steps.
+    /// far half, it passes the thumbnail and comes back from that side. Longer ways take more steps, but also longer ones:
+    /// at 12 more for each thumbnail that is passed, a way past seven of them took over two seconds.
     public static func path(from a: Box, to b: Box, side: PairSide, steps least: Int = 45) -> [Point] {
         let start = a.middle, end = spot(b, side), from = follow(start, to: end, limit: 8)
         func leg(_ p: Point, _ q: Point, _ steps: Int) -> [Point] {
@@ -79,7 +80,7 @@ public enum SpacesBar {
                 return .init(x: p.x + (q.x - p.x) * s, y: p.y + (q.y - p.y) * s)
             }
         }
-        func steps(_ q: Point) -> Int { min(120, least + Int(max(0, abs(q.x - start.x) / max(1, a.width) - 1.1) * 12)) }
+        func steps(_ q: Point) -> Int { min(120, least + Int(max(0, abs(q.x - start.x) / max(1, a.width) - 1.1) * 4)) }
         let natural: PairSide = start.x > b.middle.x ? .right : .left
         guard side != natural else { return [from] + leg(from, end, steps(end)) }
         let past = Point(x: b.middle.x + b.width * (side == .left ? -0.7 : 0.7), y: b.middle.y)

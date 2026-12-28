@@ -41,7 +41,13 @@ final class OverviewController: UsesServices {
     init(_ services: Services) {
         self.services = services
         active = board(spaces.snapshot(screen: .underCursor).display)       // made now, so that the first one opens at once
-        link.onMove = { [weak self] in self?.move($0, from: $1, to: $2, $3) ?? false }
+        link.onMove = { [weak self] item, from, to, place in
+            guard let self else { return false }
+            let isMoving = self.move(item, from: from, to: to, place)
+            if !isMoving { self.log.write("move \(item.id) \(from.prefix(4)) to \(to.prefix(4)) not started") }
+            return isMoving
+        }
+        link.onRefused = { [weak self] item, why in self?.log.write("move \(item.id) refused: \(why)") }
     }
     func spaceChanged() { for b in boards where !b.panel.model.isFrozen { b.panel.host.check("on a new Space") } }
     func displaysChanged() { displaysDiffer = overview.isOpen; if displaysDiffer { followDisplays() } }

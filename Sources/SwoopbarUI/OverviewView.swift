@@ -47,6 +47,8 @@ public final class OverviewLink {
     }
     /// Item, from, to, where. False if it goes back.
     public var onMove: (DragItem, String, String, DropPlace) -> Bool = { _, _, _, _ in false }
+    /// Dropped on another display without a place there, and why.
+    public var onRefused: (DragItem, String) -> Void = { _, _ in }
     public init() {}
 }
 
@@ -321,7 +323,7 @@ public final class OverviewModel: ObservableObject {
         }
         guard isAway, let over else { return .here }
         guard ended else { return .away }
-        guard let place else { over.model.carryBack(refusal.map { Notice($0) }); return .dropped(false) }
+        guard let place else { link.onRefused(item, refusal == nil ? "busy" : item.id == AppID.desktop ? "desktop" : "pair"); over.model.carryBack(refusal.map { Notice($0) }); return .dropped(false) }
         return .dropped(link.onMove(item, me.id, over.id, place))
     }
     private func expectGuest() { notice = nil; paletteTile = nil; hovered = nil }

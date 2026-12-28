@@ -303,7 +303,8 @@ func reset() {
 }
 m.displayName = "Large"; n.displayName = "Small"; m.joinable = { _ in [] }
 n.onTile = { got.append("there tile " + $0) }; n.onClose = { got.append("there close " + $0) }
-var accepts = true
+var accepts = true, refused: [String] = []
+link.onRefused = { refused.append("\($0.id) \($1)") }
 link.onMove = { got.append("move \($0.id) \($0.window.map(String.init) ?? "-") \($0.isTile) \($1)>\($2) \($3)"); return accepts }
 there.place(far, reason: "test", takesKeyboard: false)
 link.members = [.init(model: m, id: "L", frame: place), .init(model: n, id: "S", frame: far)]
@@ -355,7 +356,7 @@ expect("refused, it goes back", got.count == 1 && !m.isFrozen && !n.isFrozen && 
 accepts = true; got = []
 m.tiles[2] = TileModel(pair: pairID, ["x", "c"].map { .init(id: $0, name: $0, icon: icon, tint: RGB(0.5, 0.5, 0.5)) }); spin(0.3)
 now(.leftMouseDown, tile(2)); now(.leftMouseDragged, onFar(0, 150)); expect("two joined apps find no gap", n.gap == nil && n.guest?.refusal != nil)
-now(.leftMouseUp, onFar(0, 150)); spin(0.3); expect("and the reason is shown where they were dropped", got.isEmpty && n.notice?.text.hasPrefix("Split") == true && !m.isFrozen)
+now(.leftMouseUp, onFar(0, 150)); spin(0.3); expect("and the reason is shown where they were dropped", got.isEmpty && n.notice?.text.hasPrefix("Split") == true && !m.isFrozen && refused == ["\(pairID) pair"])
 reset()
 var boxAt: NSPoint?
 for y in stride(from: size.height - 270, to: size.height - 460, by: -10) where boxAt == nil {
