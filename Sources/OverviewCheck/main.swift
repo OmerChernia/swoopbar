@@ -377,6 +377,26 @@ m.tiles[2] = TileModel(pair: pairID, ["x", "c"].map { .init(id: $0, name: $0, ic
 now(.leftMouseDown, tile(2)); now(.leftMouseDragged, onFar(0, 150)); expect("two joined apps find no gap", n.gap == nil && n.guest?.refusal != nil)
 now(.leftMouseUp, onFar(0, 150)); spin(0.3); expect("and the reason is shown where they were dropped", got.isEmpty && n.notice?.text.hasPrefix("Split") == true && !m.isFrozen && refused == ["\(pairID) pair"])
 reset()
+link.movesPairs = { true }
+m.tiles[2] = TileModel(pair: pairID, ["x", "c"].map { .init(id: $0, name: $0, icon: icon, tint: RGB(0.5, 0.5, 0.5)) }); spin(0.3)
+now(.leftMouseDown, tile(2)); now(.leftMouseDragged, onFar(0, 150)); expect("two joined apps move as one where macOS can do it", n.gap == 1 && n.guest?.refusal == nil)
+now(.leftMouseDragged, onFar(0, 600)); expect("but only in the row", n.guest?.place == nil && n.guest?.refusal != nil)
+now(.leftMouseDragged, onFar(0, 150)); now(.leftMouseUp, onFar(0, 150)); expect("and are dropped there", got == ["move \(pairID) - true L>S row(1)"])
+reset()
+var asked = 0
+link.joinable = { i, a, b in asked += 1; return i.isTile && i.id == "b" && a == "L" && b == "S" ? ["y"] : [] }
+now(.leftMouseDown, tile(1)); now(.leftMouseDragged, onFar(60, 150)); spin(0.25)
+expect("an app of the other display can be joined", n.join?.tile == "y" && n.join?.side == .left && n.gap == nil && asked == 1); both("displays-drag-join")
+now(.leftMouseDragged, onFar(110, 150)); expect("the half follows the pointer", n.join?.side == .right)
+now(.leftMouseDragged, onFar(-83, 150)); spin(0.2); expect("an app that cannot takes no mark", n.join == nil && n.gap != nil)
+now(.leftMouseDragged, tile(1)); expect("back home nothing is marked", n.join == nil && n.guest == nil && m.join == nil)
+now(.leftMouseDragged, onFar(110, 150)); now(.leftMouseUp, onFar(110, 150)); expect("dropped before the mark, it goes beside it", got == ["move b - true L>S row(2)"] && n.join == nil)
+reset()
+now(.leftMouseDown, tile(1)); now(.leftMouseDragged, onFar(110, 150)); spin(0.25); now(.leftMouseUp, onFar(110, 150))
+expect("dropped on the mark, it joins", got == ["move b - true L>S join(\"y\", SwoopbarCore.PairSide.right)"] && n.join == nil && n.guest == nil)
+n.joinsFast = true; m.depart(.init(id: "b", window: nil, isTile: true)); n.arrive(named("b"), at: .join("y", .right), "Joining both apps on Small…  Click to stop."); spin(0.5)
+expect("one tile for both at once, gone here", m.tiles.map(\.id) == ["a", "c", "d"] && n.tiles.map(\.id) == ["x", TileID.of(["b", "y"])!] && n.tiles[1].parts.map(\.id) == ["y", "b"] && n.isCovered && n.isFrozen); both("displays-joining")
+reset(); link.joinable = { _, _, _ in [] }; n.joinsFast = false
 var boxAt: NSPoint?
 for y in stride(from: size.height - 270, to: size.height - 460, by: -10) where boxAt == nil {
     let p = NSPoint(x: size.width / 2 - 90, y: y)

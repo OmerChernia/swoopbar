@@ -60,17 +60,8 @@ final class SpaceReader {
         return Snapshot(all: all, here: here, places: places(here?.spaces ?? []), placesAnywhere: places(all.flatMap(\.spaces)))
     }
 
-#if DEBUG
     /// The tile of each full-screen window, with its Space.
-    func tiles() -> [(space: Int, tile: Int, window: Int)] {
-        (displays?(connection)?.takeRetainedValue() as? [[String: Any]] ?? []).flatMap { $0["Spaces"] as? [[String: Any]] ?? [] }.flatMap { s in
-            ((s["TileLayoutManager"] as? [String: Any])?["TileSpaces"] as? [[String: Any]] ?? []).compactMap { t in
-                guard let a = s["id64"] as? Int, let b = t["id64"] as? Int, let w = t["TileWindowID"] as? Int else { return nil }
-                return (a, b, w)
-            }
-        }
-    }
-#endif
+    func tiles() -> [SpaceTile] { SpaceTile.parse(displays?(connection)?.takeRetainedValue() as? [[String: Any]] ?? []) }
     func space(ofWindow id: Int) -> Int? {
         (windowSpaces?(connection, 7, [id] as CFArray)?.takeRetainedValue() as? [Int])?.first
     }

@@ -47,6 +47,12 @@ final class OverviewController: UsesServices {
             if !isMoving { self.log.write("move \(item.id) \(from.prefix(4)) to \(to.prefix(4)) not started") }
             return isMoving
         }
+        link.movesPairs = { SpaceCarrier.isOffered }
+        link.joinable = { [weak self] item, from, to in
+            guard let self, item.isTile, SpaceCarrier.isOffered, SpaceFuser.isOffered, self.maker.canGo, let b = self.boards.first(where: { $0.display == to }),
+                  self.window(self.place(item.id, self.spaces.snapshot(display: from))) != nil else { return [] }
+            return self.joinable(item.id, on: b)
+        }
         link.onRefused = { [weak self] item, why in self?.log.write("move \(item.id) refused: \(why)") }
     }
     func spaceChanged() { for b in boards where !b.panel.model.isFrozen { b.panel.host.check("on a new Space") } }
@@ -132,7 +138,7 @@ final class OverviewController: UsesServices {
         b.frame = w.screen.frame
         b.trip.open(at: spaces.snapshot(display: w.display).current?.id)
         m.displayName = w.name
-        m.offersJoining = SpacesJoiner.isOffered
+        m.offersJoining = canJoin
         m.tintOpacity = services.tintOpacity
         m.paletteTile = nil; m.expandedGroup = nil; m.windowList = .loading
         fill(b)
@@ -355,11 +361,48 @@ final class OverviewController: UsesServices {
 
     // MARK: Two apps on one screen
 
+    private var joinsFast: Bool { SpaceFuser.isOffered && maker.canGo }
+    private var canJoin: Bool { WindowRaiser.isTrusted && joinsFast || SpacesJoiner.isOffered }
+    private enum Joined { case yes(space: Int), cancelled, no(asBefore: Bool) }
+    /// By a request, or else by the drag in Mission Control. Both windows are alone in full-screen Spaces of this display.
+    @MainActor private func fuse(_ a: PairWindow, _ b: PairWindow, _ side: PairSide, name: String) async -> Joined {
+        if joinsFast {
+            let fuser = SpaceFuser(maker: maker, spaces: spaces), o = await fuser.join(a, to: b, side: side, on: display)
+            log.write("join \(name), by request: \(o) ms=\(Int((now - began) * 1000))\(fuser.stages)")
+            switch o {
+            case .joined(let space): return .yes(space: space)
+            case .refused: break
+            case .stuck: return .no(asBefore: false)
+            }
+        }
+        guard SpacesJoiner.isOffered, let work = SpacesJoiner(spaces: spaces, display: display) else { return .no(asBefore: true) }
+        joiner = work
+        boards.forEach { $0.panel.letThrough(true) }        // Mission Control opens on every display
+        defer { boards.forEach { $0.panel.letThrough(false) }; joiner = nil }
+        let o = await work.join(a, to: b, side: side)
+        log.write("join \(name): \(o) ms=\(Int((now - began) * 1000))\(work.stages)")
+        switch o {
+        case .joined(let space): return .yes(space: space)
+        case .cancelled: return .cancelled
+        case .failed(_, let asBefore): return .no(asBefore: asBefore)
+        }
+    }
+    /// The end of a join: the pair has the place of the app that was there, and its Space shows.
+    @MainActor private func afterJoining(_ pair: String, at tile: String, _ space: Int, pid: pid_t) async -> After {
+        services.placePair(pair, at: tile, on: display)
+        let there = await settle(on: space)
+        if !there { log.write("after the join: not on its Space") }
+        if there { NSRunningApplication(processIdentifier: pid)?.activate(options: []) }
+        return there ? .leave : .stay(nil)
+    }
     /// The tiles that this app can join: those with one app that fills this display.
     private func joinable(_ id: String) -> Set<String> {
-        guard SpacesJoiner.isOffered else { return [] }
-        let s = spaces.snapshot(display: display), tiles = overview.model.tiles
-        if tiles.contains(where: { $0.id == id }), window(place(id, s)) == nil { return [] }
+        if overview.model.tiles.contains(where: { $0.id == id }), window(place(id, spaces.snapshot(display: display))) == nil { return [] }
+        return joinable(id, on: active)
+    }
+    private func joinable(_ id: String, on b: Board) -> Set<String> {
+        guard canJoin else { return [] }
+        let s = spaces.snapshot(display: b.display), tiles = b.panel.model.tiles
         return Set(tiles.map(\.id).filter { JoinAim.canJoin(id, $0) && window(place($0, s)) != nil })
     }
     private func window(_ p: FullScreenPlace?) -> PairWindow? {
@@ -369,7 +412,7 @@ final class OverviewController: UsesServices {
     /// An app from the lower row becomes full screen first; macOS joins only full-screen Spaces this way.
     private func join(_ id: String, window item: Int?, to tile: String, _ side: PairSide) {
         let m = overview.model
-        guard let s = readyToMerge(), let b = window(place(tile, s)), let pair = TileID.of([id, tile]), let work = SpacesJoiner(spaces: spaces, display: display) else { log.write("join not started"); m.carryBack(); return }
+        guard let s = readyToMerge(), let b = window(place(tile, s)), let pair = TileID.of([id, tile]), canJoin else { log.write("join not started"); m.carryBack(); return }
         let isUp = m.tiles.contains { $0.id == id }, up = isUp ? window(place(id, s)) : nil
         var target: FullScreenMaker.Target?
         if !isUp, let pid = groupPIDs[id] {
@@ -377,7 +420,8 @@ final class OverviewController: UsesServices {
             if item == nil || element != nil { target = .init(pid: pid, window: item == nil ? frontWindows[id] : nil, element: element) }
         }
         guard up != nil || target != nil else { log.write("join not started: no window"); m.carryBack(); return }
-        joiner = work
+        let stops = maker.cancels
+        m.joinsFast = joinsFast
         merge({ m.startJoining(id, to: tile, side, "Joining both apps on one screen…  Click to stop.") }) { [self] in
             // The overview is opaque by then.
             await maker.pause(0.22)
@@ -396,19 +440,12 @@ final class OverviewController: UsesServices {
                 }
             }
             guard let a else { return .stay(.init("macOS did not join them.")) }
-            boards.forEach { $0.panel.letThrough(true) }        // Mission Control opens on every display
-            let o = await work.join(a, to: b, side: side)
-            log.write("join \(id) to \(tile): \(o) ms=\(Int((now - began) * 1000))\(work.stages)")
-            defer { boards.forEach { $0.panel.letThrough(false) } }
-            switch o {
-            case .joined(let space):
-                services.placePair(pair, at: tile, on: display)
-                let there = await settle(on: space)
-                if !there { log.write("after the join: not on its Space") }
-                return there ? .leave : .stay(nil)
+            if maker.cancels != stops { return .stay(nil) }
+            switch await fuse(a, b, side, name: "\(id) to \(tile)") {
+            case .yes(let space): return await afterJoining(pair, at: tile, space, pid: a.pid)
             case .cancelled: return .stay(nil)
-            case .failed(_, asBefore: true): return .stay(.init(wasMade ? "macOS did not join them. The app has its own screen now." : "macOS did not join them. Nothing was changed."))
-            case .failed: return .stay(.init("macOS did not join them. The order of your screens may have changed."))
+            case .no(asBefore: true): return .stay(.init(wasMade ? "macOS did not join them. The app has its own screen now." : "macOS did not join them. Nothing was changed."))
+            case .no: return .stay(.init("macOS did not join them. The order of your screens may have changed."))
             }
         }
     }
@@ -503,7 +540,7 @@ final class OverviewController: UsesServices {
         guard WindowRaiser.isTrusted else { return refuse(.init("Moving a window needs \(Permission.control).", offersPermission: true)) }
         let target: FullScreenMaker.Target
         if item.isTile {
-            guard let p = self.place(item.id, spaces.snapshot(display: from)), p.apps.count == 1, let w = p.apps[0].window else { return refuse(.init("This cannot move to another display.")) }
+            guard let p = self.place(item.id, spaces.snapshot(display: from)), let w = p.apps.first?.window, p.apps.count == 1 || place != .below && SpaceCarrier.isOffered else { return refuse(.init("This cannot move to another display.")) }
             target = .init(pid: w.pid, window: w.id, element: nil, fullScreenSpace: p.space)
         } else {
             guard let pid = a.groupPIDs[item.id], item.window == nil || element != nil else { return false }
@@ -512,6 +549,8 @@ final class OverviewController: UsesServices {
         guard let window = target.window, let tile = source.tiles.first(where: { $0.id == item.id && item.isTile }) ?? source.groups.first(where: { $0.id == item.id }).map({
             TileModel(id: $0.id, name: $0.name, icon: $0.icon, tint: RGB(0.5, 0.5, 0.5)) }) else { return false }
         var order: [String]?
+        let isPair = TileID.isPair(item.id)
+        if case .join(let there, let side) = place { return moveAndJoin(item, target, tile, from: from, to: to, there, side, source, m) }
         if case .row(let gap) = place { order = m.tiles.contains { $0.id == item.id } ? m.tiles.map(\.id) : TileOrder.inserting(item.id, at: gap, into: m.tiles.map(\.id)) }
         merge({ source.depart(item); m.arrive(tile, at: place, "Moving \(tile.name) to \(m.displayName ?? screen.localizedName)…  Click to stop.") }) { [self] in
             // Both overviews are opaque by then.
@@ -530,6 +569,8 @@ final class OverviewController: UsesServices {
                     return .leave
                 }
             }
+            // One window after the other would first have to be split.
+            if isPair { return .stay(.init("They could not be moved together. Split them first, then each can move.")) }
             let mover = WindowMover(maker: maker, spaces: spaces, window: target, id: window, from: from, to: to, back: back, desktop: { [jumper] in jumper.desktop(of: $0) ?? $0.order.first(where: $0.desktopIDs.contains) })
             let o = await WindowMove.run(fullScreen: order != nil, in: mover)
             await mover.goHome(.source)
@@ -545,6 +586,30 @@ final class OverviewController: UsesServices {
             case .cannot: return .stay(.init("This window has no full screen. Drop it below the row instead."))
             case .undone: return .stay(mover.isStopped ? nil : .init("It could not be moved. Nothing was changed."))
             case .stuck: return .stay(.init("It could not be moved, and it may not be as it was before."))
+            }
+        }
+        return true
+    }
+
+    /// Dropped on a full-screen app of another display: the whole Space goes over, then the two are joined there.
+    private func moveAndJoin(_ item: DragItem, _ target: FullScreenMaker.Target, _ own: TileModel, from: String, to: String, _ there: String, _ side: PairSide, _ source: OverviewModel, _ m: OverviewModel) -> Bool {
+        guard let space = target.fullScreenSpace, let window = target.window, let pair = TileID.of([item.id, there]),
+              let p = place(there, spaces.snapshot(display: to)), let b = self.window(p) else { m.carryBack(.init("These two cannot share a screen.")); return false }
+        let a = PairWindow(id: window, pid: target.pid), stops = maker.cancels
+        m.joinsFast = true
+        merge({ source.depart(item); m.arrive(own, at: .join(there, side), "Joining both apps on \(m.displayName ?? "this display")…  Click to stop.") }) { [self] in
+            await maker.pause(0.22)
+            let carrier = SpaceCarrier(maker: maker, spaces: spaces)
+            let o = await carrier.carry(space, from: from, to: to, after: p.space, back: services.goal(leaving: space, on: from))
+            log.write("move \(item.id) \(from.prefix(4)) to \(to.prefix(4)) to join, whole Space: \(o) ms=\(Int((now - began) * 1000))\(carrier.stages)")
+            guard o == .done else { return .stay(.init("It could not be moved. Nothing was changed.")) }
+            let moved = OverviewModel.Notice("It moved, but macOS did not join them.")
+            if maker.cancels != stops { return .stay(nil) }
+            // Both are there, each alone in its Space.
+            switch await fuse(a, b, side, name: "\(item.id) to \(there)") {
+            case .yes(let space): return await afterJoining(pair, at: there, space, pid: a.pid)
+            case .cancelled: return .stay(nil)
+            case .no: return .stay(moved)
             }
         }
         return true

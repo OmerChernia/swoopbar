@@ -127,7 +127,8 @@ If you use it on something else, please open an issue and say how it went.
   closes all of them.
 - Drag an app or a window from one display to another. Dropped in the top row it opens there in full screen; dropped below the row it
   becomes a window there. It keeps its size if it fits. If a step fails, it goes back to where it was.
-- Two apps that share a screen have to be split before they can move, and an app that moved can be joined to another in a second drag.
+- Two apps that share a screen move together, in the top row. To move only one of them, split them first.
+- Drop a full-screen app on a full-screen app of the other display and the two share that screen.
 - Each display remembers its own order.
 - With "Displays have separate Spaces" turned off in macOS, the overview opens only on the display with the pointer. This has not been tried yet.
 
@@ -188,8 +189,9 @@ Swoopbar relies on parts of macOS that Apple does not document, so a macOS updat
 - `InstantSpaces` posts Dock swipes with no travel. See [THIRD-PARTY.md](THIRD-PARTY.md).
 - `TrackpadSource` reads touches through MultitouchSupport. macOS still gets every touch.
 - `WindowPictures` takes window pictures through SkyLight, and the desktop through ScreenCaptureKit.
-- `SpacesJoiner` opens Mission Control through the Dock, reads its thumbnails with Accessibility, and drags one onto the other. It holds
-  mouse moves and clicks back only for that time.
+- `SpaceOperations` also asks the window manager to join two full-screen apps, to take the empty Space away that one of them left, and to
+  give both the same width. If macOS does not join them, `SpacesJoiner` does it by hand: it opens Mission Control through the Dock, reads its thumbnails with
+  Accessibility, and drags one onto the other. It holds mouse moves and clicks back only for that time.
 - `SpaceOperations` asks the window manager to take a full-screen Space to another display, through SkyLight. If macOS does not do it,
   `WindowMover` takes the window out of full screen, moves it, and makes it full screen again.
 - `ThumbButtonSource` listens on Logitech's Bluetooth channel. It turns notifications on and sends the mouse no commands.
@@ -203,9 +205,9 @@ control permission for your terminal. `--record-touches <file>` saves 75 seconds
 
 - On macOS 26, without the control permission, or when an instant jump fails, the jump uses the macOS slide.
 - A window that has no full screen of its own cannot be dragged up.
-- An app can be joined to one that fills a screen on the same display, and only if both show in Mission Control's row without scrolling.
-  This was tried on macOS 27; where Mission Control does not allow it, nothing is changed.
-- Two apps on one screen cannot move to another display together. Split them first.
+- An app can be joined only to one that fills a screen. Where macOS refuses the request, both also have to be on the same display and show in
+  Mission Control's row without scrolling, and two apps on one screen cannot move to another display together. This was tried on macOS 27.
+- Two joined apps get equal halves if their least widths allow it.
 - If the display you drag to shows a full-screen app, instant jumps must be on, so that Swoopbar can bring up its desktop first.
 - Some windows forbid pictures. Their tiles keep the colour.
 - A tile stands for an app. If an app has several full-screen windows, you cannot choose which one yet.

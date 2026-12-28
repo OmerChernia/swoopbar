@@ -299,13 +299,13 @@ final class JumpTest: NSObject, NSApplicationDelegate {
         var w: [PairWindow] = []
         for n in Self.names.prefix(2) {
             let p = Process()
-            p.executableURL = Self.program(n); p.arguments = ["--pair-window"]
+            p.executableURL = Self.program(n); p.arguments = ["--pair-window"] + (n == Self.names[1] ? ["--wide"] : [])
             try p.run()
             pairApps.append(p)
             let pid = p.processIdentifier
             func window() -> Int? {
                 (CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []).first(where: {
-                    $0[kCGWindowOwnerPID as String] as? Int32 == pid && Int(($0[kCGWindowBounds as String] as? [String: Double])?["Width"] ?? 0) == 640
+                    $0[kCGWindowOwnerPID as String] as? Int32 == pid && [640, 1400].contains(Int(($0[kCGWindowBounds as String] as? [String: Double])?["Width"] ?? 0))
                 })?[kCGWindowNumber as String] as? Int
             }
             // An app may start slowly; it counts once its window is on a desktop.
@@ -359,30 +359,12 @@ final class JumpTest: NSObject, NSApplicationDelegate {
             try await check(name, t, "\(o)\(c.stages), same Space \(at(x)?.space.id == p.space.id)")
             if o != .done { throw Stop(why: "the whole Space did not move") }
         }
-        func join(_ name: String, _ index: Int) async throws {
-            guard let x = at(w[0]), let y = at(w[1]), x.space.id != y.space.id, x.display == y.display, let tile = spaces.tiles().first(where: { $0.window == w[0].id })?.tile else { throw Stop(why: "not two Spaces of one display") }
-            let t = now
-            func isJoined() -> Bool { at(w[0])?.space.id == y.space.id && at(w[1])?.space.id == y.space.id }
-            func oldIsGone() -> Bool { !all().flatMap(\.spaces).contains { $0.id == x.space.id } }
-            guard SpaceOperations.join(tile, into: y.space.id, at: index) else { throw Stop(why: "no such request") }
-            let joined = await maker.wait(1.2, isJoined), ms = Int((now - t) * 1000)
-            _ = await maker.wait(1) { (WindowMover.bounds(w[0].id) ?? .infinite).width < a.frame.width * 0.95 && (WindowMover.bounds(w[1].id) ?? .infinite).width < a.frame.width * 0.95 }
-            if joined, all().first(where: { $0.display == y.display })?.current != y.space.id { _ = await maker.go(y.space.id, on: y.display) }
-            let shown = Int((now - t) * 1000)
-            // macOS removes the empty Space itself after its own joins, 0.1 s later, but the empty one does not show then. Last time it did.
-            var gone = joined ? await maker.wait(1.5, oldIsGone) : false, how = "by itself"
-            if joined, !gone { how = "asked \(SpaceOperations.removeEmpty(x.space.id, spaces))"; gone = await maker.wait(1.2, oldIsGone) }
-            note("\(name): joined \(joined) after \(ms), shown \(shown), its old Space gone \(gone) (\(how)) after \(Int((now - t) * 1000))")
-            if !gone, at(w[0])?.space.id != x.space.id {
-                // An empty Space must not stay: the tile goes back to it.
-                _ = SpaceOperations.join(tile, into: x.space.id, at: 0)
-                let back = await maker.wait(1.2) { at(w[0])?.space.id == x.space.id }
-                note("back to its old Space: \(back)")
-                throw Stop(why: "the old Space stayed")
-            }
-            // The empty Space of ours is not one of the others.
-            try await check(name, t, "joined \(joined), wanted \(index == 0 ? "left" : "right")")
-            if !joined { throw Stop(why: "not joined") }
+        func join(_ name: String, _ side: PairSide) async throws {
+            guard let y = at(w[1]) else { throw Stop(why: "the window is on no display") }
+            let f = SpaceFuser(maker: maker, spaces: spaces), t = now, o = await f.join(w[0], to: w[1], side: side, on: y.display)
+            let p = SpaceJoin.pair(w[0].id, w[1].id, in: y.space.id, spaces.tiles())
+            try await check(name, t, "\(o)\(f.stages), wanted \(side), got \(p.flatMap { SpaceJoin.side(of: w[0].id, $0) }.map { "\($0)" } ?? "-"), halves \(p.map { "\(SpaceJoin.halves($0))" } ?? "-")")
+            if o != .joined(space: y.space.id) { throw Stop(why: "not joined") }
         }
         func split() async throws {
             let world = PairSplitter(maker: maker, spaces: spaces, display: home, pair: w), t = now
@@ -398,11 +380,14 @@ final class JumpTest: NSObject, NSApplicationDelegate {
             guard case .done = o, isFull else { throw Stop(why: "a test window did not get full screen: \(o)") }
             try await pause(0.6, true)
         }
-        try await join("join by request, right", 1)
+        try await join("join by request, right", .right)
         try await carry("pair", w[0])
         try await carry("pair, back", w[0])
         try await split()
-        try await join("join by request, left", 0)
+        try await carry("one app to the other display", w[0])
+        // As when it is dropped on an app of another display: first over, then together.
+        try await carry("and back to join", w[0])
+        try await join("join by request, left", .left)
         try await split()
         try await look("after")
     }
@@ -511,7 +496,7 @@ final class PairWindowApp: NSObject, NSApplicationDelegate {
     }
     func applicationDidFinishLaunching(_ n: Notification) {
         let name = Bundle.main.bundleURL.deletingPathExtension().lastPathComponent, n = ["PairA", "PairB"].firstIndex(of: name) ?? 2
-        let w = NSWindow(contentRect: NSRect(x: 200 + n * 350, y: 300, width: 640, height: 400), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        let w = NSWindow(contentRect: NSRect(x: 200 + n * 350, y: 300, width: CommandLine.arguments.contains("--wide") ? 1400 : 640, height: 400), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         w.title = "Swoopbar test \(name)"
         w.isReleasedWhenClosed = false
         w.collectionBehavior = .fullScreenPrimary

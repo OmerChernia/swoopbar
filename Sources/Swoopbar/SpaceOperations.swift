@@ -39,7 +39,6 @@ enum SpaceOperations {
         return true
     }
 
-#if DEBUG       // joining this way is not proven yet
     nonisolated(unsafe) private static let joiner = Kind("SLSBridgedSpaceTileMoveToSpaceAtIndexOperation", "initWithTileID:parentID:index:", "@40@0:8Q16Q24Q32")
     static var canJoin: Bool { joiner != nil }
     private static func joining(_ tile: Int, _ space: Int, _ index: Int) -> NSObject? {
@@ -56,6 +55,7 @@ enum SpaceOperations {
         return true
     }
     nonisolated(unsafe) private static let remover = Kind("SLSBridgedSpaceDestroyOperation", "initWithSpaceID:", "@24@0:8Q16")
+    static var canRemove: Bool { remover != nil }
     private static func removing(_ space: Int) -> NSObject? {
         guard space > 0 else { return nil }
         return remover?.object { f, o, s in
@@ -65,17 +65,31 @@ enum SpaceOperations {
     }
     /// Asks for an empty full-screen Space to go, as macOS does itself 0.1 s after a join. Refused here if it shows or holds anything.
     @MainActor static func removeEmpty(_ space: Int, _ spaces: SpaceReader) -> Bool {
-        let all = spaces.snapshot(display: nil).all
-        guard let s = all.flatMap(\.spaces).first(where: { $0.id == space }), s.kind == .fullScreen, s.windows.isEmpty, !all.contains(where: { $0.current == space }),
-              !spaces.tiles().contains(where: { $0.space == space }), let o = removing(space) else { return false }
+        guard SpaceJoin.canRemove(space, spaces.snapshot(display: nil).all, spaces.tiles()), let o = removing(space) else { return false }
         _ = o.perform(perform)
         return true
     }
+    nonisolated(unsafe) private static let sharer = Kind("SLSBridgedTileSpaceMoveSpacersForSizeOperation", "initWithTileSpaceID:size:", "@40@0:8Q16{CGSize=dd}24")
+    private static func sharing(_ tile: Int, _ size: CGSize) -> NSObject? {
+        guard tile > 0, size.width >= 100, size.height >= 100 else { return nil }
+        return sharer?.object { f, o, s in
+            typealias Make = @convention(c) (Unmanaged<AnyObject>, Selector, UInt64, CGSize) -> Unmanaged<AnyObject>?
+            return unsafeBitCast(f, to: Make.self)(o, s, UInt64(tile), size)
+        }
+    }
+    /// Asks for one of two tiles to get this size, like the line between them does when it is dragged. The other one gets the rest.
+    /// macOS itself keeps to the least width of each app.
+    @MainActor static func share(_ tile: Int, _ size: CGSize) -> Bool {
+        guard let o = sharing(tile, size) else { return false }
+        _ = o.perform(perform)
+        return true
+    }
+#if DEBUG
     /// Makes each kind and reads it back, without asking for anything.
     static var isReadBack: Bool {
         (0..<50).allSatisfy { n in
-            guard let a = moving(4000 + n, "no display", 3), let b = joining(5000 + n, 6000 + n, 1), let c = removing(7000 + n) else { return false }
-            return c.value(forKey: "spaceID") as? Int == 7000 + n && a.value(forKey: "spaceID") as? Int == 4000 + n && a.value(forKey: "displayIdentifier") as? String == "no display" && a.value(forKey: "index") as? Int == 3
+            guard let a = moving(4000 + n, "no display", 3), let b = joining(5000 + n, 6000 + n, 1), let c = removing(7000 + n), let d = sharing(8000 + n, CGSize(width: 1500 + n, height: 900)) else { return false }
+            return c.value(forKey: "spaceID") as? Int == 7000 + n && d.value(forKey: "tileSpaceID") as? Int == 8000 + n && (d.value(forKey: "size") as? NSValue)?.sizeValue == CGSize(width: 1500 + n, height: 900) && a.value(forKey: "spaceID") as? Int == 4000 + n && a.value(forKey: "displayIdentifier") as? String == "no display" && a.value(forKey: "index") as? Int == 3
                 && b.value(forKey: "tileID") as? Int == 5000 + n && b.value(forKey: "parentID") as? Int == 6000 + n && b.value(forKey: "index") as? Int == 1
         }
     }
@@ -86,8 +100,8 @@ enum SpaceOperations {
 /// and this way is not tried again until the next start.
 @MainActor final class SpaceCarrier {
     enum Outcome: Equatable { case done, refused }
-    private static var wasRefused = false
-    static var isOffered: Bool { SpaceOperations.canMove && !wasRefused }
+    nonisolated(unsafe) private static var wasRefused = false        // only from the main thread
+    nonisolated static var isOffered: Bool { SpaceOperations.canMove && !wasRefused }
     private let maker: FullScreenMaker, spaces: SpaceReader
     private let began = ProcessInfo.processInfo.systemUptime
     /// Milliseconds to each stage, for the log.
@@ -129,4 +143,72 @@ enum SpaceOperations {
     private static func bounds(_ display: String) -> CGRect? {
         (NSScreen.with(uuid: display)?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID).map(CGDisplayBounds)
     }
+}
+
+/// Makes one shared Space of two full-screen ones on the same display, in a few steps that take well under a second. The end is checked
+/// by what macOS shows; if that is not right, the window goes back to its own Space, and this way is not tried again until the next start.
+@MainActor final class SpaceFuser {
+    enum Outcome: Equatable {
+        case joined(space: Int)
+        /// As before.
+        case refused
+        /// Not joined, and not as before.
+        case stuck
+    }
+    nonisolated(unsafe) private static var wasRefused = false        // only from the main thread
+    nonisolated static var isOffered: Bool { SpaceOperations.canJoin && SpaceOperations.canRemove && !wasRefused }
+    private let maker: FullScreenMaker, spaces: SpaceReader
+    private let began = ProcessInfo.processInfo.systemUptime
+    /// Milliseconds to each stage, for the log.
+    private(set) var stages = ""
+    private func stage(_ s: String) { stages += " \(s)=\(Int((ProcessInfo.processInfo.systemUptime - began) * 1000))" }
+
+    init(maker: FullScreenMaker, spaces: SpaceReader) { self.maker = maker; self.spaces = spaces }
+
+    /// Each has to be alone in a full-screen Space of `display`. Afterwards the shared Space, which is that of `b`, shows.
+    func join(_ a: PairWindow, to b: PairWindow, side: PairSide, on display: String) async -> Outcome {
+        func all() -> [DisplaySpaces] { spaces.snapshot(display: display).all }
+        func here() -> DisplaySpaces? { all().first { $0.display == display } }
+        func alone(_ w: PairWindow) -> Int? { here()?.spaces.first { $0.kind == .fullScreen && $0.windows.map(\.id) == [w.id] }?.id }
+        let before = all()
+        guard maker.canGo, a.id != b.id, let old = alone(a), let space = alone(b), old != space, let tile = spaces.tiles().first(where: { $0.window == a.id && $0.space == old })?.id else { return .refused }
+        func pair() -> [SpaceTile]? { SpaceJoin.pair(a.id, b.id, in: space, spaces.tiles()) }
+        func isOldGone() -> Bool { !all().flatMap(\.spaces).contains { $0.id == old } }
+        /// The window has its own Space again, whatever went wrong.
+        func giveUp(_ why: String) async -> Outcome {
+            stage(why)
+            Self.wasRefused = true
+            if spaces.tiles().first(where: { $0.id == tile })?.space != old { _ = SpaceOperations.join(tile, into: old, at: 0) }
+            let isBack = await maker.wait(1.2) { alone(a) == old && alone(b) == space }
+            stage(isBack ? "returned" : "NOTRETURNED")
+            return isBack ? .refused : .stuck
+        }
+        guard SpaceOperations.join(tile, into: space, at: side == .left ? 0 : 1) else { return .refused }
+        // It took some 50 ms.
+        guard await maker.wait(0.7, { pair().flatMap { SpaceJoin.side(of: a.id, $0) } != nil }) else { return await giveUp("notjoined") }
+        stage("joined")
+        guard pair().flatMap({ SpaceJoin.side(of: a.id, $0) }) == side else { return await giveUp("WRONGSIDE") }
+        if here()?.current != space { _ = await maker.go(space, on: display); stage("shown") }
+        guard await maker.wait(0.5, { here()?.current == space }) else { return await giveUp("notshown") }
+        // macOS takes the empty Space away itself after a join in Mission Control, 0.1 s later. After a request it stays.
+        if await maker.wait(0.4, isOldGone) { stage("oldgone") } else {
+            guard SpaceOperations.removeEmpty(old, spaces), await maker.wait(1.2, isOldGone) else { return await giveUp("oldstayed") }
+            stage("oldremoved")
+        }
+        // From here on there is no way back, and none is needed.
+        if !SpaceMove.othersKept(before, all(), except: [old, space]) { stages += " OTHERSCHANGED"; Self.wasRefused = true }
+        guard let p = pair() else { stage("GONE"); return .stuck }
+        stages += " halves(\(Self.text(p)))"
+        if SpaceJoin.halves(p) == .uneven {
+            // Two unequal halves are still a pair that works, and the line between them can be dragged. So this is only tried.
+            let half = SpaceJoin.half(p), asked = SpaceOperations.share(p[0].id, CGSize(width: half, height: p[0].height))
+            _ = await maker.wait(0.6) { pair().map { SpaceJoin.halves($0) != .uneven } ?? false }
+            stage("shared"); stages += "(\(asked ? "" : "not asked, ")\(pair().map(Self.text) ?? "-"))"
+        }
+        // The windows follow a moment later.
+        func fit() -> Bool { (pair() ?? []).allSatisfy { t in WindowMover.bounds(t.window).map { abs($0.width - t.width) < 40 } ?? false } }
+        stage(await maker.wait(1, fit) ? "fits" : "SIZE")
+        return .joined(space: space)
+    }
+    private static func text(_ p: [SpaceTile]) -> String { p.map { "\(Int($0.width))" }.joined(separator: "+") + " \(SpaceJoin.halves(p))" }
 }

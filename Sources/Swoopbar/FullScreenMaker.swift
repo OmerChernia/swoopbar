@@ -178,8 +178,10 @@ final class FullScreenMaker {
         self.display = display
         return await go(space)
     }
+    /// Whether `go` can work at all.
+    var canGo: Bool { wantsInstant() && InstantSpaces.isAllowed }
     @MainActor private func go(_ space: Int) async -> Bool {
-        guard wantsInstant(), InstantSpaces.isAllowed else { return false }
+        guard canGo else { return false }
         let giveBack = NSScreen.lendPointer(to: display)
         if giveBack != nil { await pause(0.03) }        // so that the Dock knows where the pointer is
         defer { giveBack?() }

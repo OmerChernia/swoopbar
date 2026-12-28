@@ -30,7 +30,12 @@ public struct DragItem: Equatable {
     public let isTile: Bool
     public init(id: String, window: Int?, isTile: Bool) { self.id = id; self.window = window; self.isTile = isTile }
 }
-public enum DropPlace: Equatable { case row(Int), below }
+public enum DropPlace: Equatable {
+    case row(Int), below
+    /// On an app that is there, to share its screen.
+    case join(String, PairSide)
+    var joinsApp: Bool { if case .join = self { return true }; return false }
+}
 
 /// The open overviews of all displays. A drag that leaves one of them goes on in the next.
 public final class OverviewLink {
@@ -47,6 +52,10 @@ public final class OverviewLink {
     }
     /// Item, from, to, where. False if it goes back.
     public var onMove: (DragItem, String, String, DropPlace) -> Bool = { _, _, _, _ in false }
+    /// The tiles of the other display that this could join: item, from, to. Asked once for each display that a drag reaches.
+    public var joinable: (DragItem, String, String) -> Set<String> = { _, _, _ in [] }
+    /// Whether two apps that share a screen can move as one.
+    public var movesPairs: () -> Bool = { false }
     /// Dropped on another display without a place there, and why.
     public var onRefused: (DragItem, String) -> Void = { _, _ in }
     public init() {}
@@ -176,20 +185,26 @@ public final class OverviewModel: ObservableObject {
     /// Shows the end of it at once: one tile for both, in the place of the one below the pointer. `finishWorking` and the next reading
     /// of the windows show how it really went.
     public func startJoining(_ id: String, to tile: String, _ side: PairSide, _ text: String) {
+        guard let own = tiles.first(where: { $0.id == id }) ?? groups.first(where: { $0.id == id }).map(Self.tile) else { return }
+        startJoining(own, to: tile, side, text)
+    }
+    /// `own` may also come from another display.
+    private func startJoining(_ own: TileModel, to tile: String, _ side: PairSide, _ text: String) {
+        let id = own.id
         guard let there = tiles.first(where: { $0.id == tile }), let pair = TileID.of([id, tile]) else { return }
         func part(_ t: TileModel) -> TileModel.Part { .init(id: t.id, name: t.name, icon: t.icon, tint: t.tint, picture: t.picture) }
-        let own = tiles.first { $0.id == id } ?? groups.first { $0.id == id }.map { TileModel(id: $0.id, name: $0.name, icon: $0.icon, tint: RGB(0.5, 0.5, 0.5)) }
-        guard let own else { return }
         let marked = tiles.indices.contains(current) ? tiles[current].id : nil
         startMerging([pair], text)
         comer = side
-        comesFromBelow = !tiles.contains { $0.id == id }
+        comesFromBelow = groups.contains { $0.id == id } && !tiles.contains { $0.id == id }
         carry = nil
         tiles = tiles.filter { $0.id != id }.map { $0.id == tile ? TileModel(pair: pair, side == .left ? [part(own), part(there)] : [part(there), part(own)]) : $0 }
         current = tiles.firstIndex { $0.id == marked } ?? tiles.firstIndex { $0.id == pair } ?? 0
     }
-    /// Measured: a join takes some three seconds, two more if the app has to become full screen first, and a split two or three.
-    var mergeSeconds: Double { comer == nil ? 2.6 : comesFromBelow ? 5.2 : 3.3 }
+    /// Joining goes by a request to macOS, not by a drag in Mission Control.
+    public var joinsFast = false
+    /// Measured: a join takes some three seconds, or one if it is fast, two more if the app has to become full screen first, and a split two or three.
+    var mergeSeconds: Double { comer == nil ? 2.6 : (joinsFast ? 1.1 : 3.3) + (comesFromBelow ? 1.9 : 0) }
     private var comesFromBelow = false
     /// The half that slides in. nil while a pair is being split.
     private(set) var comer: PairSide?
@@ -292,7 +307,9 @@ public final class OverviewModel: ObservableObject {
         public let width: CGFloat, center: CGPoint
         /// Where it would land; nil while the pointer is still on the other display.
         public var place: DropPlace?
-        var gap: Int? { if case .row(let i) = place { return i }; return nil }
+        /// Stays open while the pointer is on an app that could be joined.
+        var openGap: Int?
+        var gap: Int? { if case .row(let i) = place { return i }; return openGap }
         public var refusal: String?
     }
     @Published public internal(set) var guest: Guest?
@@ -311,14 +328,25 @@ public final class OverviewModel: ObservableObject {
         let point = DisplayMap.global(p, in: me.frame), middle = DisplayMap.global(center, in: me.frame)
         let over = DisplayMap.index(of: point, in: link.members.map(\.frame)).map { link.members[$0] }
         let isAway = over != nil && over?.model !== self
-        let refusal = item.id == AppID.desktop ? "The desktop stays on its display." : TileID.isPair(item.id) ? "Split the two apps first. Then each can move." : nil
+        let isPair = TileID.isPair(item.id)
+        var refusal = item.id == AppID.desktop ? "The desktop stays on its display." : isPair && !link.movesPairs() ? "Split the two apps first. Then each can move." : nil
+        if refusal == nil, isPair, isAway, let over, DisplayMap.local(point, in: over.frame).y >= over.model.lowerEdge { refusal = "Two apps that share a screen move in the row. Split them to move one as a window." }
         var place: DropPlace?
         for m in link.members where m.model !== self {
-            let isOver = m.model === over?.model, now = isOver && refusal == nil ? m.model.place(at: DisplayMap.local(point, in: m.frame)) : nil
+            let isOver = m.model === over?.model
+            if m.model.guest == nil, isOver, refusal == nil { m.model.targets = link.joinable(item, me.id, m.id) }
+            let found = isOver && refusal == nil ? m.model.place(for: tile, at: DisplayMap.local(point, in: m.frame)) : nil
+            if found?.place.joinsApp != true { m.model.aim(at: nil) }
+            var now = found?.place
+            if isOver, ended, case .join = now {
+                // Only where the mark can be seen. Before it appeared: beside the app.
+                now = m.model.takeAim().map { .join($0.tile, $0.side) } ?? .row(found?.beside ?? 0)
+            }
             if isOver { place = now }
             let shows = !ended && (isOver || m.frame.intersects(CGRect(x: middle.x - width / 2, y: middle.y - width / 2, width: width, height: width)))
-            let new = shows ? Guest(tile: tile, width: width, center: DisplayMap.local(middle, in: m.frame), place: now, refusal: isOver ? refusal : nil) : nil
+            let new = shows ? Guest(tile: tile, width: width, center: DisplayMap.local(middle, in: m.frame), place: now, openGap: found?.open, refusal: isOver ? refusal : nil) : nil
             if m.model.guest == nil, new != nil { m.model.expectGuest() }
+            if new == nil { m.model.aim(at: nil) }
             if m.model.guest != new { m.model.guest = new }
         }
         guard isAway, let over else { return .here }
@@ -328,13 +356,22 @@ public final class OverviewModel: ObservableObject {
     }
     private func expectGuest() { notice = nil; paletteTile = nil; hovered = nil }
     /// At the height of the row it goes into the row, however far to the side; below it becomes a window. nil while something else is going on here.
-    private func place(at p: CGPoint) -> DropPlace? {
+    /// On an app that it can join, also the gap that is open, and the one beside that app.
+    private func place(for comer: TileModel, at p: CGPoint) -> (place: DropPlace, open: Int?, beside: Int?)? {
         guard working == nil, !isBusy else { return nil }
-        guard p.y < lowerEdge else { return .below }
-        return .row(JoinAim.gap(x: p.x, count: tiles.count, tile: tileWidth, gap: StripLayout.gap, open: gap) { _ in false }.gap ?? 0)
+        guard p.y < lowerEdge else { return (.below, nil, nil) }
+        func reach(_ joins: Bool) -> (gap: Int?, target: Int?) {
+            JoinAim.gap(x: p.x, count: tiles.count, tile: tileWidth, gap: StripLayout.gap, open: gap) { joins && targets.contains(tiles[$0].id) }
+        }
+        let beside = reach(false).gap ?? 0
+        guard p.y > Self.top, let i = reach(true).target else { return (.row(beside), nil, nil) }
+        let half = side(p.x, gap.map { i >= $0 ? i + 1 : i } ?? i, slots: tiles.count + (gap == nil ? 0 : 1), i, tileWidth)
+        aim(at: Join(tile: tiles[i].id, side: half, icon: comer.icon))
+        return (.join(tiles[i].id, half), gap, beside)
     }
     /// Shows the end of a move at once. The next real reading of the windows confirms it or puts it back.
     public func arrive(_ tile: TileModel, at place: DropPlace, _ text: String) {
+        if case .join(let there, let side) = place { guest = nil; startJoining(tile, to: there, side, text); return }
         let marked = tiles.indices.contains(current) ? tiles[current].id : nil
         startWorking(text)
         arriving = tile.id
@@ -347,6 +384,7 @@ public final class OverviewModel: ObservableObject {
             let there = groups.firstIndex { $0.id == tile.id }
             let new = GroupModel(id: tile.id, name: tile.name, icon: tile.icon, count: (there.map { groups[$0].count } ?? 0) + 1)
             if let there { groups[there] = new } else { groups.insert(new, at: 0) }
+        case .join: break
         }
         current = tiles.firstIndex { $0.id == marked } ?? 0
     }
@@ -452,7 +490,10 @@ public struct OverviewView: View {
         if let g = model.guest {
             TileView(tile: g.tile, width: g.width, highlighted: false, tintOpacity: model.tintOpacity)
                 .background(RoundedRectangle(cornerRadius: g.width * 0.15, style: .continuous).fill(Color(white: 0.16)).shadow(color: .black.opacity(0.45), radius: 10, y: 4))
-                .offset(x: g.center.x, y: g.center.y - g.width / 2)
+                // Small and below the pointer, so that the half can be seen.
+                .scaleEffect(model.join == nil ? 1 : 0.5)
+                .offset(x: g.center.x, y: g.center.y - g.width / 2 + (model.join == nil ? 0 : model.tileWidth * 0.6))
+                .animation(reduceMotion ? nil : .snappy(duration: 0.16), value: model.join)
                 .allowsHitTesting(false).accessibilityHidden(true)
                 .transition(.identity)
         }
@@ -481,7 +522,7 @@ public struct OverviewView: View {
             }
                 .frame(height: 16)
         } else if let g = model.guest, g.place != nil || g.refusal != nil {
-            Text(g.refusal ?? (g.place == .below ? "Drop here to move it to this display as a window" : "Drop in the row to move it to this display in full screen"))
+            Text(g.refusal ?? (g.place == .below ? "Drop here to move it to this display as a window" : model.join != nil ? "Drop here to share this screen" : "Drop in the row to move it to this display in full screen"))
                 .font(.system(size: 15, weight: .medium)).foregroundStyle(.white).frame(height: 16)
         } else {
             Text(model.offersJoining
