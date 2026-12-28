@@ -27,7 +27,7 @@ import SwoopbarCore
         return width > screen.frame.width * 0.9
     }
     func leave(_ w: PairWindow) async -> Bool {
-        let o = await maker.perform(.leaveFullScreen, .init(pid: w.pid, window: w.id, element: nil, fullScreenSpace: place(w)?.id))
+        let o = await maker.perform(.leaveFullScreen, .init(pid: w.pid, window: w.id, element: nil, fullScreenSpace: place(w)?.id), on: display)
         stage("left")
         guard case .done = o else { return false }
         await maker.pause(0.35)          // macOS still moves things
@@ -37,7 +37,7 @@ import SwoopbarCore
         return true
     }
     func enter(_ w: PairWindow) async -> Bool {
-        let o = await maker.make(.init(pid: w.pid, window: w.id, element: nil))
+        let o = await maker.make(.init(pid: w.pid, window: w.id, element: nil), on: display)
         stage("full")
         guard case .done(let space) = o else { return false }
         _ = await maker.wait(1.5) { self.state.current?.id == space }

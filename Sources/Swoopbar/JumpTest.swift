@@ -278,9 +278,12 @@ final class JumpTest: NSObject, NSApplicationDelegate {
 
     /// Both displays covered, about 40 seconds. Mission Control is looked at before the first request and after the last one.
     @MainActor private func direct() async throws {
-        let start = state, homes = start.all.map { ($0.display, $0.current) }
+        // New windows open on the first display, wherever the pointer is.
+        let start = spaces.snapshot(display: NSScreen.screens.first?.uuid), homes = start.all.map { ($0.display, $0.current) }
         guard let other = NSScreen.screens.compactMap(\.uuid).first(where: { d in d != start.display && start.all.contains { $0.display == d } }) else { note("needs two displays, each with its own Spaces"); return }
         let maker = FullScreenMaker(spaces: spaces, instant: instant) { true }
+        let pointer = CGEvent(source: nil)?.location
+        defer { if let pointer { CGWarpMouseCursorPosition(pointer); CGAssociateMouseAndMouseCursorPosition(1) } }
         var failure: Error?
         do { try await directRounds(maker, start, other) } catch { failure = error }
         // In every case: the windows and their Spaces go, and both displays show what they showed.
@@ -295,7 +298,8 @@ final class JumpTest: NSObject, NSApplicationDelegate {
         guard let a = NSScreen.with(uuid: start.display), let b = NSScreen.with(uuid: other) else { return }
         let home = start.display
         try await quiet()
-        note("displays \(a.frame), \(b.frame), Spaces \(start.all.map(\.spaces.count))")
+        let giveBack = NSScreen.lendPointer(to: home)
+        note("pointer lent \(giveBack != nil), displays \(a.frame), \(b.frame), Spaces \(start.all.map(\.spaces.count))")
         var w: [PairWindow] = []
         for n in Self.names.prefix(2) {
             let p = Process()
@@ -378,7 +382,8 @@ final class JumpTest: NSObject, NSApplicationDelegate {
 
         try await look("before")
         for x in w {
-            guard case .done = await maker.make(.init(pid: x.pid, window: x.id, element: nil)) else { throw Stop(why: "a test window did not get full screen") }
+            let o = await maker.make(.init(pid: x.pid, window: x.id, element: nil), on: home)
+            guard case .done = o, at(x)?.display == home else { throw Stop(why: "a test window did not get full screen: \(o)") }
             try await pause(0.6, true)
         }
         // Behind the first Space of the other display, to see whether the place counts; back from there while it shows.
