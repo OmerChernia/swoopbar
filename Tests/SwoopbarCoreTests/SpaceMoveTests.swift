@@ -19,10 +19,11 @@ import Testing
         // In both lists for a moment, or in none.
         #expect(!SpaceMove.isThere(2, on: "B", in: [display("A", 1, [1, 2, 3]), display("B", 9, [9, 2])]) && !SpaceMove.isThere(2, on: "B", in: [display("A", 1, [1, 3]), display("B", 9, [9])]))
     }
-    @Test func theOthersStayInOrder() {
+    @Test func theOthersStayOnTheirDisplays() {
         let before = [display("A", 2, [1, 2, 3]), display("B", 9, [9, 8])]
         #expect(SpaceMove.othersKept(before, [display("A", 1, [1, 3]), display("B", 9, [9, 2, 8])], except: [2]))
-        #expect(!SpaceMove.othersKept(before, [display("A", 1, [3, 1]), display("B", 9, [9, 2, 8])], except: [2]))
+        #expect(SpaceMove.othersKept(before, [display("A", 1, [3, 1]), display("B", 9, [8, 2, 9])], except: [2]), "order alone is no fault")
+        #expect(!SpaceMove.othersKept(before, [display("A", 1, [1]), display("B", 9, [9, 2, 8, 3])], except: [2]))
         #expect(!SpaceMove.othersKept(before, [display("A", 1, [1]), display("B", 9, [9, 2, 8])], except: [2]))
         #expect(!SpaceMove.othersKept(before, [display("A", 2, [1, 3]), display("B", 9, [9, 2, 8])], except: [2]), "shows a Space that it no longer has")
     }
