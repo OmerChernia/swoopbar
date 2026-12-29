@@ -382,11 +382,21 @@ final class OverviewController: UsesServices {
         let o = await work.join(a, to: b, side: side)
         log.write("join \(name): \(o) ms=\(Int((now - began) * 1000))\(work.stages)")
         switch o {
-        case .joined(let space): return .yes(space: space)
+        case .joined(let space):
+            let fuser = SpaceFuser(maker: maker, spaces: spaces)
+            await fuser.even(a, b, in: space)
+            if !fuser.stages.isEmpty { log.write("halves:\(fuser.stages)") }
+            return .yes(space: space)
         case .cancelled: return .cancelled
         case .failed(_, let asBefore): return .no(asBefore: asBefore)
         }
     }
+#if DEBUG
+    /// For the overview test, which drops things without a pointer.
+    func model(_ display: String) -> OverviewModel? { boards.first { $0.display == display }?.panel.model }
+    func drop(_ item: DragItem, from: String, to: String, _ place: DropPlace) -> Bool { link.onMove(item, from, to, place) }
+    func joinable(_ item: DragItem, from: String, to: String) -> Set<String> { link.joinable(item, from, to) }
+#endif
     /// The end of a join: the pair has the place of the app that was there, and its Space shows.
     @MainActor private func afterJoining(_ pair: String, at tile: String, _ space: Int, pid: pid_t) async -> After {
         services.placePair(pair, at: tile, on: display)

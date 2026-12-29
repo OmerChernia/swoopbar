@@ -23,7 +23,7 @@ final class JumpTest: NSObject, NSApplicationDelegate {
                     if CommandLine.arguments.contains("--jump-test") { try await all() }
                     if CommandLine.arguments.contains("--join-dry") { dryJoin() } else if CommandLine.arguments.contains("--join-test") { try await join() }
                     else if CommandLine.arguments.contains("--move-test") { try await move() }
-                    else if CommandLine.arguments.contains("--direct-test") { try await direct() }
+                    else if let r = ["--direct-test", "--overview-test", "--ways-test"].firstIndex(where: CommandLine.arguments.contains) { try await direct([directRounds, overviewRounds, waysRounds][r]) }
                     else if CommandLine.arguments.contains("--panel-test") { try await panel() } else { try await windows() }
                 } catch { note("STOPPED: \((error as? Stop)?.why ?? "\(error)")") }
                 closeTestWindow()
@@ -277,7 +277,7 @@ final class JumpTest: NSObject, NSApplicationDelegate {
     // MARK: Whole Spaces, moved and joined by a request, with two windows of its own
 
     /// Both displays covered, about 40 seconds. Mission Control is looked at before the first request and after the last one.
-    @MainActor private func direct() async throws {
+    @MainActor private func direct(_ rounds: @MainActor (FullScreenMaker, SpaceReader.Snapshot) async throws -> Void) async throws {
         guard NSScreen.screens.count > 1, spaces.snapshot(display: nil).all.count > 1 else { note("needs two displays, each with its own Spaces"); return }
         try await quiet()
         guard !InstantSpaces.missionControlIsOpen else { note("Mission Control is open"); return }
@@ -286,7 +286,7 @@ final class JumpTest: NSObject, NSApplicationDelegate {
         let pointer = CGEvent(source: nil)?.location
         defer { if let pointer { CGWarpMouseCursorPosition(pointer); CGAssociateMouseAndMouseCursorPosition(1) } }
         var failure: Error?
-        do { try await directRounds(maker, start) } catch { failure = error }
+        do { try await rounds(maker, start) } catch { failure = error }
         // In every case: the windows and their Spaces go, and both displays show what they showed.
         for p in pairApps where p.isRunning { p.terminate() }
         try? await pause(1.5, false)
@@ -401,6 +401,154 @@ final class JumpTest: NSObject, NSApplicationDelegate {
         }
         return false
     }
+    /// Starts one of the test apps and waits for its window on a desktop.
+    @MainActor private func window(_ name: String, width: Int, _ start: SpaceReader.Snapshot, _ more: [String] = []) async throws -> PairWindow {
+        let p = Process()
+        p.executableURL = Self.program(name); p.arguments = ["--pair-window", "--width=\(width)"] + more
+        try p.run()
+        pairApps.append(p)
+        let pid = p.processIdentifier
+        func find() -> Int? {
+            (CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []).first(where: {
+                $0[kCGWindowOwnerPID as String] as? Int32 == pid && Int(($0[kCGWindowBounds as String] as? [String: Double])?["Width"] ?? 0) == width
+            })?[kCGWindowNumber as String] as? Int
+        }
+        for _ in 0..<60 where find().flatMap(spaces.space(ofWindow:)).map(start.desktopsAnywhere.contains) != true { try await pause(0.1, true) }
+        try await pause(0.6, true)
+        guard let id = find() else { throw Stop(why: "no test window") }
+        opened.insert(id)
+        return PairWindow(id: id, pid: pid)
+    }
+    /// What our windows look like now, and whether everything else is as before.
+    @MainActor private func look(_ name: String, _ t: TimeInterval, _ said: String, _ w: [PairWindow], _ start: SpaceReader.Snapshot, _ home: String) throws {
+        let all = spaces.snapshot(display: home).all, mine = opened, tiles = spaces.tiles()
+        let ours = Set(all.flatMap(\.spaces).filter { $0.windows.contains { mine.contains($0.id) } }.map(\.id))
+        let places = w.map { x -> String in
+            let d = all.first { $0.spaces.contains { $0.windows.contains { $0.id == x.id } } }, s = d?.spaces.first { $0.windows.contains { $0.id == x.id } }
+            let f = WindowMover.bounds(x.id), tile = tiles.first { $0.window == x.id }
+            return "\(d.map { $0.display == home ? "main" : "other" } ?? "-")\(s.map { "/\($0.id)" } ?? "") \(f.map { "\(Int($0.minX)):\(Int($0.width))" } ?? "gone")\(tile.map { SpaceJoin.follow([$0], [f ?? .zero]) ? "" : " NOT ITS TILE \(Int($0.x)):\(Int($0.width))" } ?? "")"
+        }
+        let kept = SpaceMove.othersKept(start.all, all, except: ours)
+        note("\(name): \(said) ms=\(Int((now - t) * 1000)) | \(places.joined(separator: ", ")) | showing \(all.map { $0.current ?? 0 }), other Spaces kept \(kept)")
+        inputFrom = now
+        if !kept { throw Stop(why: "the other Spaces are not as before") }
+        if now - began > 105 { throw Stop(why: "time") }
+    }
+    @MainActor private func full(_ x: PairWindow, _ maker: FullScreenMaker, _ home: String) async throws {
+        let o = await maker.make(.init(pid: x.pid, window: x.id, element: nil), on: home)
+        let isFull = await maker.wait(3) { self.spaces.snapshot(display: home).here.map { d in d.spaces.contains { $0.id == d.current && $0.windows.map(\.id) == [x.id] } } == true }
+        guard case .done = o, isFull else { throw Stop(why: "a test window did not get full screen: \(o)") }
+        try await pause(0.7, true)
+    }
+
+    /// The real overview, with settings of its own that are kept nowhere. Only the pointer is missing: what a drop calls is called here.
+    @MainActor private func overviewRounds(_ system: FullScreenMaker, _ start: SpaceReader.Snapshot) async throws {
+        final class Store: KeyValueStore { var all: [String: Any] = [:]; func object(forKey key: String) -> Any? { all[key] }; func set(_ value: Any?, forKey key: String) { all[key] = value } }
+        let a = try await window("PairA", width: 640, start), b = try await window("PairB", width: 1400, start), w = [a, b]
+        guard let (home, other) = SpaceMove.displays(of: spaces.space(ofWindow: a.id), in: start.all) else { throw Stop(why: "no two displays") }
+        let giveBack = NSScreen.lendPointer(to: home)
+        defer { giveBack?() }
+        let services = Services(store: Store(), log: DiagnosticLog(name: "overview-test")), overview = OverviewController(services)
+        let idA = "io.github.omerchernia.swoopbar.test.a", idB = "io.github.omerchernia.swoopbar.test.b"
+        guard let pair = TileID.of([idA, idB]) else { return }
+        let center = NSWorkspace.shared.notificationCenter
+        nonisolated(unsafe) let it = (services, overview)        // the main queue calls
+        let watch = center.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                let (services, overview) = it
+                services.jumper.spaceChanged(); services.jumper.instant.note()
+                if !overview.overview.isOpen, !services.maker.isRunning { services.noteSpaces() }
+                overview.spaceChanged()
+            }
+        }
+        defer { center.removeObserver(watch); SpaceFuser.forget() }
+        func isOpen() -> Bool { overview.overview.isOpen }
+        func shows(_ x: PairWindow) -> Bool { spaces.snapshot(display: home).here?.currentSpace?.windows.contains { $0.id == x.id } == true }
+        func fullSpace(_ x: PairWindow) -> Int? { spaces.snapshot(display: home).all.flatMap(\.spaces).first { $0.windows.contains { $0.id == x.id } }?.id }
+        /// Opens the overview, does something, and waits until it is over, whether the overview closes or stays.
+        func step(_ name: String, watchesInput: Bool = true, _ act: (OverviewModel) -> Bool) async throws {
+            overview.open("test")
+            try await pause(0.7, true)
+            guard isOpen(), let m = overview.model(home) else { throw Stop(why: "\(name): the overview is not open") }
+            let t = now
+            guard act(m) else { overview.close("escape"); throw Stop(why: "\(name) did not start") }
+            try await pause(0.1, false)
+            func isBusy() -> Bool { isOpen() && (overview.isMerging || services.maker.isRunning || [home, other].contains { overview.model($0).map { $0.working != nil || $0.isBusy } ?? false }) }
+            while isBusy(), now - t < 16 { try await pause(0.05, watchesInput) }
+            let notices = [home, other].compactMap { overview.model($0)?.notice?.text }
+            let stayed = isOpen()
+            if stayed { inputFrom = now; overview.close("escape"); try await pause(0.6, false) } else { try await pause(0.4, false) }
+            try look(name, t, "overview \(stayed ? "stayed" : "closed")\(isBusy() ? " STILL BUSY" : ""), says \(notices)", w, start, home)
+            try await pause(0.5, true)
+        }
+        do {
+            services.noteSpaces()
+            try await full(b, system, home)
+            services.noteSpaces()
+            try await step("from the lower row onto an app") { m in
+                m.groups.contains { $0.id == idA } && m.joinable(idA).contains(idB) && { m.onJoin(idA, nil, idB, .right); return true }()
+            }
+            try await step("pair to the other display") { _ in overview.drop(.init(id: pair, window: nil, isTile: true), from: home, to: other, .row(0)) }
+            try await step("pair back") { _ in overview.drop(.init(id: pair, window: nil, isTile: true), from: other, to: home, .row(1)) }
+            try await step("split") { m in m.tiles.contains { $0.id == pair } && { m.onSplit(pair); return true }() }
+            try await step("one app to the other display") { _ in overview.drop(.init(id: idA, window: nil, isTile: true), from: home, to: other, .row(0)) }
+            try await step("onto an app of the other display") { _ in
+                let item = DragItem(id: idA, window: nil, isTile: true)
+                return overview.joinable(item, from: other, to: home).contains(idB) && overview.drop(item, from: other, to: home, .join(idB, .left))
+            }
+            try await step("split again") { m in m.onSplit(pair); return true }
+            // Afterwards the display has to go back to the other one of ours.
+            func visit(_ x: PairWindow) async throws { if let s = fullSpace(x), !shows(x) { _ = await services.maker.go(s, on: home); try await pause(0.6, true) }; services.noteSpaces() }
+            try await visit(b); try await visit(a)
+            try await step("minimise") { m in m.onAction(.minimize, .tile(idA)); return true }
+            note("after minimising it shows the app before: \(shows(b))")
+            try await full(a, system, home)
+            try await visit(b); try await visit(a)
+            SpaceFuser.refuses = true
+            try await step("refused, so by the drag", watchesInput: false) { m in m.onJoin(idA, nil, idB, .right); return true }
+            SpaceFuser.forget()
+            if fullSpace(a) == fullSpace(b) { try await step("split a third time") { m in m.onSplit(pair); return true } }
+            try await visit(b); try await visit(a)
+            try await step("close") { m in m.onAction(.close, .tile(idA)); return true }
+            note("after closing it shows the app before: \(shows(b))")
+        } catch {
+            overview.close("stopped")
+            for _ in 0..<60 where overview.isMerging || services.maker.isRunning { try? await pause(0.1, false) }
+            if isOpen() { overview.close("test over") }
+            throw error
+        }
+    }
+
+    /// Each way to equal halves alone, an app that needs more than half, and one that is slow.
+    @MainActor private func waysRounds(_ maker: FullScreenMaker, _ start: SpaceReader.Snapshot) async throws {
+        let a = try await window("PairA", width: 640, start)
+        guard let (home, _) = SpaceMove.displays(of: spaces.space(ofWindow: a.id), in: start.all), let screen = NSScreen.with(uuid: home) else { throw Stop(why: "no two displays") }
+        let giveBack = NSScreen.lendPointer(to: home)
+        let cover = OverviewPanel()
+        cover.place(screen.frame, reason: "cover", takesKeyboard: false); cover.model.startMerging(["test"], "Test: joining two windows of its own"); cover.letThrough(true)
+        defer { cover.hide("test over"); giveBack?(); SpaceFuser.forget() }
+        func round(_ name: String, _ b: PairWindow, way: Int = 0, _ side: PairSide = .right, splits: Bool = true) async throws {
+            SpaceFuser.forget(); SpaceFuser.onlyWay = way
+            let f = SpaceFuser(maker: maker, spaces: spaces), t = now, o = await f.join(a, to: b, side: side, on: home)
+            try look(name, t, "\(o)\(f.stages)", [a, b], start, home)
+            guard case .joined = o else { throw Stop(why: "not joined") }
+            try await pause(0.4, true)
+            guard splits else { return }
+            let world = PairSplitter(maker: maker, spaces: spaces, display: home, pair: [a, b]), r = await PairMaker.split(a, b, in: world)
+            inputFrom = now
+            guard r == .done else { throw Stop(why: "not split: \(r)") }
+            try await pause(0.6, true)
+        }
+        try await full(a, maker, home)
+        let b = try await window("PairB", width: 1400, start)
+        try await full(b, maker, home)
+        try await round("way 3, set the window", b, way: 3)
+        try await round("way 3, left", b, way: 3, .left)
+        try await round("way 4, the line back", b, way: 4)
+        let slow = try await window("PairC", width: 1500, start, ["--slow=1.4"])
+        try await full(slow, maker, home)
+        try await round("an app that takes 1.4 s", slow, splits: false)
+    }
     private var inputFrom: TimeInterval = 0
     private var hadInput: Bool {
         inputKind != nil
@@ -425,7 +573,7 @@ final class JumpTest: NSObject, NSApplicationDelegate {
         began = now; allowsMoves = true
         note("quiet after \(waited) s")
     }
-    private var pairApps: [Process] = []
+    private var pairApps: [Process] = [], opened: Set<Int> = []
 
     private func app(on space: Int) -> NSRunningApplication? {
         state.all.flatMap(\.spaces).first { $0.id == space }?.windows.first.flatMap { NSRunningApplication(processIdentifier: $0.pid) }
@@ -483,8 +631,18 @@ final class TouchRecording: NSObject, NSApplicationDelegate {
     }
 }
 
+/// Takes its time for a new size on a full screen, as some apps do.
+private final class SlowWindow: NSWindow {
+    var slowness = 0.0
+    override func setFrame(_ r: NSRect, display: Bool) {
+        if slowness > 0, r.size != frame.size, styleMask.contains(.fullScreen) { Thread.sleep(forTimeInterval: slowness) }
+        super.setFrame(r, display: display)
+    }
+}
+
 /// One window of a test app that can share the screen. Ends by itself.
 final class PairWindowApp: NSObject, NSApplicationDelegate {
+    private static func argument(_ name: String) -> Double? { CommandLine.arguments.first { $0.hasPrefix("--\(name)=") }.flatMap { Double($0.dropFirst(name.count + 3)) } }
     private var window: NSWindow?
     func applicationWillFinishLaunching(_ n: Notification) {
         let main = NSMenu(), first = NSMenuItem(), second = NSMenuItem(), menu = NSMenu(title: "Window")
@@ -496,8 +654,11 @@ final class PairWindowApp: NSObject, NSApplicationDelegate {
     }
     func applicationDidFinishLaunching(_ n: Notification) {
         let name = Bundle.main.bundleURL.deletingPathExtension().lastPathComponent, n = ["PairA", "PairB"].firstIndex(of: name) ?? 2
-        let w = NSWindow(contentRect: NSRect(x: 200 + n * 350, y: 300, width: CommandLine.arguments.contains("--wide") ? 1400 : 640, height: 400), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        let width: Double = Self.argument("width") ?? (CommandLine.arguments.contains("--wide") ? 1400 : 640)
+        let w = SlowWindow(contentRect: NSRect(x: 200 + Double(n) * 350, y: 300, width: width, height: 400), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         w.title = "Swoopbar test \(name)"
+        if let least = Self.argument("least") { w.contentMinSize = NSSize(width: least, height: 300) }
+        w.slowness = Self.argument("slow") ?? 0
         w.isReleasedWhenClosed = false
         w.collectionBehavior = .fullScreenPrimary
         w.backgroundColor = [NSColor.systemTeal, .systemOrange, .systemPurple][n]

@@ -4,14 +4,16 @@ import SwoopbarUI
 
 /// What the controllers share: settings, the readers of the system, and the ways to move.
 final class Services {
-    let preferences = Preferences(store: UserDefaults.standard)
+    let preferences: Preferences
     let catalog = AppCatalog()
     let spaces = SpaceReader()
-    let log = DiagnosticLog()
+    let log: DiagnosticLog
     let pictures = WindowPictures()
     private(set) lazy var jumper = AppJumper(spaces: spaces, log: log)
     private(set) lazy var maker = FullScreenMaker(spaces: spaces, instant: jumper.instant, wantsInstant: { [weak self] in self?.preferences.instantJump ?? false })
     lazy var orders = DisplayOrders(saved: preferences.displayOrders, seed: preferences.order)
+
+    init(store: KeyValueStore = UserDefaults.standard, log: DiagnosticLog = DiagnosticLog()) { preferences = Preferences(store: store); self.log = log }
 
     private(set) var history = SpaceHistory()
     /// Not while the app itself moves the screen; only where that ends counts.

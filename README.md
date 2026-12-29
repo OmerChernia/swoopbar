@@ -77,8 +77,9 @@ again, unless you [sign the app yourself](#build).
 - **The bar.** Shows what is full screen now, plus the desktop. Apps keep the order you give them.
 - **The overview.** A short click, or a three-finger tap, shows everything that is open. Drag sideways to reorder,
   drag up to make a window full screen, drag down to leave full screen.
-- **Two apps on one screen.** In the overview, drag an app onto the half of another one where you want it. Swoopbar opens Mission Control behind the
-  overview and drags one thumbnail onto the other for you, which takes three to six seconds. For that time it holds the pointer; a click stops it.
+- **Two apps on one screen.** In the overview, drag an app onto the half of another one where you want it. That takes about a
+  second. If macOS refuses, Swoopbar opens Mission Control behind the overview and drags one thumbnail onto the other for you, which takes
+  three to six seconds. For that time it holds the pointer; a click stops it.
   An app that is not full screen yet becomes so first. **Split** on a shared tile gives each app its own screen again.
 - **Close and minimise.** Point at an app or a window for its buttons, or click it with the wheel to close it.
   Closing presses the window's own red button, so apps still ask about unsaved work.
@@ -106,7 +107,8 @@ The still images are drawn by `swift run RenderSamples`, with made-up windows.
 This is a young project, used on two Macs so far. The first has macOS 27.2 and an MX Master 3S, the second
 macOS 26.6.2 and an M720. On the second one, installing, the trackpad and the thumb button worked. Window pictures and two
 displays were tried only on the first. Joining two apps and moving between displays
-are new in 0.2.3 and were tried only there, the moves with a test window.
+are new in 0.2.3 and were tried only there, joining mostly with empty test windows. That Mac has System Integrity Protection (SIP) turned
+off. The fast way has not been tried with SIP on, as it is on nearly every Mac; if it fails there, the slower way takes over.
 
 | | Tried | Not tried |
 | --- | --- | --- |
@@ -205,9 +207,11 @@ control permission for your terminal. `--record-touches <file>` saves 75 seconds
 
 - On macOS 26, without the control permission, or when an instant jump fails, the jump uses the macOS slide.
 - A window that has no full screen of its own cannot be dragged up.
-- An app can be joined only to one that fills a screen. Where macOS refuses the request, both also have to be on the same display and show in
-  Mission Control's row without scrolling, and two apps on one screen cannot move to another display together. This was tried on macOS 27.
-- Two joined apps get equal halves if their least widths allow it.
+- An app can be joined only to one that fills a screen. How they join is not documented by Apple, and newer versions of macOS are
+  reported to refuse it to ordinary apps. Where macOS refuses the request, both also have to be on the same display and show in
+  Mission Control's row without scrolling, and two apps on one screen cannot move to another display together. Joining was tried
+  on macOS 27.2, not on macOS 26.
+- Two joined apps get equal halves if their least widths allow it. Where macOS refuses requests, it may give one of them more.
 - If the display you drag to shows a full-screen app, instant jumps must be on, so that Swoopbar can bring up its desktop first.
 - Some windows forbid pictures. Their tiles keep the colour.
 - A tile stands for an app. If an app has several full-screen windows, you cannot choose which one yet.

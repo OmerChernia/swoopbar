@@ -86,6 +86,15 @@ enum SpaceOperations {
         return true
     }
 #if DEBUG
+    /// The request that tells only one of the two apps. Makes the fault that the ways below it are for.
+    nonisolated(unsafe) private static let lagger = Kind("SLSBridgedTileSpaceMoveSpacersForSizeOperation", "initWithTileSpaceID:size:", "@40@0:8Q16{CGSize=dd}24")
+    @MainActor static func shareBadly(_ tile: Int, _ size: CGSize) {
+        guard tile > 0, size.width > 100, let o = lagger?.object({ f, o, s in
+            typealias Make = @convention(c) (Unmanaged<AnyObject>, Selector, UInt64, CGSize) -> Unmanaged<AnyObject>?
+            return unsafeBitCast(f, to: Make.self)(o, s, UInt64(tile), size)
+        }) else { return }
+        _ = o.perform(perform)
+    }
     /// Makes each kind and reads it back, without asking for anything.
     static var isReadBack: Bool {
         (0..<50).allSatisfy { n in
@@ -159,6 +168,14 @@ enum SpaceOperations {
     }
     nonisolated(unsafe) private static var wasRefused = false        // only from the main thread
     nonisolated static var isOffered: Bool { SpaceOperations.canJoin && SpaceOperations.canRemove && !wasRefused }
+#if DEBUG
+    /// Tests can have only one of the ways to equal halves, 0 for all, or have macOS refuse.
+    nonisolated(unsafe) static var onlyWay = 0, refuses = false
+    static func forget() { onlyWay = 0; refuses = false; wasRefused = false }
+    private static func tries(_ way: Int) -> Bool { onlyWay == 0 || onlyWay == way }
+#else
+    private static func tries(_ way: Int) -> Bool { true }
+#endif
     private let maker: FullScreenMaker, spaces: SpaceReader
     private let began = ProcessInfo.processInfo.systemUptime
     /// Milliseconds to each stage, for the log.
@@ -185,6 +202,9 @@ enum SpaceOperations {
             stage(isBack ? "returned" : "NOTRETURNED")
             return isBack ? .refused : .stuck
         }
+#if DEBUG
+        if Self.refuses { return await giveUp("askedfornothing") }
+#endif
         guard SpaceOperations.join(tile, into: space, at: side == .left ? 0 : 1) else { return .refused }
         // It took some 50 ms.
         guard await maker.wait(0.7, { pair().flatMap { SpaceJoin.side(of: a.id, $0) } != nil }) else { return await giveUp("notjoined") }
@@ -204,6 +224,15 @@ enum SpaceOperations {
         return .joined(space: space)
     }
 
+    /// Equal halves after a join by hand. Where macOS refuses requests, it asks once, and the screen stays shared as macOS did it.
+    func even(_ a: PairWindow, _ b: PairWindow, in space: Int) async {
+        func pair() -> [SpaceTile]? { SpaceJoin.pair(a.id, b.id, in: space, spaces.tiles()) }
+        guard let p = pair(), SpaceJoin.halves(p) == .uneven else { return }
+        guard SpaceOperations.share(space, at: p[0].x + SpaceJoin.half(p), max(1, p[0].height / 2)),
+              await maker.wait(0.5, { pair().map { abs($0[0].width - p[0].width) > 3 } == true }) else { stage("staysuneven"); return }
+        await share(space, p, a, b)
+    }
+
     /// Gives both the same width if macOS did not. A window may miss its new size, so that the two overlap or leave a gap; that must not stay.
     /// Each way is tried only if the one before did not do it. If none does, the line goes back to where macOS had put it.
     private func share(_ space: Int, _ first: [SpaceTile], _ a: PairWindow, _ b: PairWindow) async {
@@ -214,23 +243,33 @@ enum SpaceOperations {
             stage(s)
             stages += "(\(pair().map { "\(Int($0.width))" }.joined(separator: "+")) \(SpaceJoin.halves(pair())), windows \(frames().map { "\(Int($0.minX)):\(Int($0.width))" }.joined(separator: " ")))"
         }
-        func line(_ x: Double) -> Bool { SpaceOperations.share(space, at: x, max(1, first[0].height / 2)) }
+        let y = max(1, first[0].height / 2)
+        func line(_ x: Double) -> Bool { SpaceOperations.share(space, at: x, y) }
         func isGood() -> Bool { SpaceJoin.halves(pair()) != .uneven && isRight() }
+#if DEBUG
+        // macOS remembers equal halves for a while, so the test makes them unequal again.
+        var first = first
+        if Self.onlyWay > 2 { _ = line(first[0].x + SpaceJoin.half(first) * 1.5); await maker.pause(0.8); first = pair() }
+        guard first.count == 2 else { return }
+#endif
         guard SpaceJoin.halves(first) == .uneven else {
             note(await maker.wait(1.5, isRight) ? "fits" : "SIZE")
             return
         }
         note("uneven")
         let middle = first[0].x + SpaceJoin.half(first), old = first[0].x + first[0].width
-        if line(middle), await maker.wait(1.2, isGood) { note("fits"); return }
+#if DEBUG
+        if Self.onlyWay > 2 { SpaceOperations.shareBadly(first[0].id, CGSize(width: middle - first[0].x, height: first[0].height)); await maker.pause(0.6); note("lagging") }
+#endif
+        if Self.tries(1), line(middle), await maker.wait(1.2, isGood) { note("fits"); return }
         note("line")
         // Every move of the line tells the apps their sizes again.
-        if line(middle + 40) {
+        if Self.tries(2), line(middle + 40) {
             await maker.pause(0.2)
             if line(middle), await maker.wait(1, isGood) { note("fits"); return }
         }
         note("nudged")
-        if SpaceJoin.halves(pair()) != .uneven {
+        if Self.tries(3), SpaceJoin.halves(pair()) != .uneven {
             for t in pair() {
                 guard let now = WindowMover.bounds(t.window), !SpaceJoin.follow([t], [now]), let w = [a, b].first(where: { $0.id == t.window }) else { continue }
                 await maker.ax {
