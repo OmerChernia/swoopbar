@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// The place of one window in a full-screen Space: the whole of it, or a half. macOS calls it a tile.
@@ -51,6 +52,13 @@ public enum SpaceJoin {
     }
     /// The width to ask for, for the left one of the two.
     public static func half(_ pair: [SpaceTile]) -> Double { (pair.map(\.width).reduce(0, +) / 2).rounded() }
+
+    /// Each window is where its tile is, so that they neither overlap nor leave a gap. Some apps, like a terminal, stay a few points smaller.
+    public static func follow(_ tiles: [SpaceTile], _ frames: [CGRect]) -> Bool {
+        !tiles.isEmpty && tiles.count == frames.count && zip(tiles, frames).allSatisfy { t, f in
+            abs(f.minX - t.x) <= 24 && f.width >= t.width - 24 && f.maxX <= t.x + t.width + 3
+        }
+    }
 
     /// The Space that one of the two left may be taken away: full screen, without a window or a tile, on one display only and not in view.
     public static func canRemove(_ space: Int, _ all: [DisplaySpaces], _ tiles: [SpaceTile]) -> Bool {

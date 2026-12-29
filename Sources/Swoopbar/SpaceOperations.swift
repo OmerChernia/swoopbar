@@ -200,17 +200,50 @@ enum SpaceOperations {
         // From here on there is no way back, and none is needed.
         if !SpaceMove.othersKept(before, all(), except: [old, space]) { stages += " OTHERSCHANGED"; Self.wasRefused = true }
         guard let p = pair() else { stage("GONE"); return .stuck }
-        stages += " halves(\(Self.text(p)))"
-        if SpaceJoin.halves(p) == .uneven {
-            // Two unequal halves are still a pair that works, and the line between them can be dragged. So this is only tried.
-            let asked = SpaceOperations.share(space, at: p[0].x + SpaceJoin.half(p), max(1, p[0].height / 2))
-            _ = await maker.wait(0.6) { pair().map { SpaceJoin.halves($0) != .uneven } ?? false }
-            stage("shared"); stages += "(\(asked ? "" : "not asked, ")\(pair().map(Self.text) ?? "-"))"
-        }
-        // The windows follow a moment later.
-        func fit() -> Bool { (pair() ?? []).allSatisfy { t in WindowMover.bounds(t.window).map { abs($0.width - t.width) < 40 } ?? false } }
-        stage(await maker.wait(1, fit) ? "fits" : "SIZE")
+        await share(space, p, a, b)
         return .joined(space: space)
     }
-    private static func text(_ p: [SpaceTile]) -> String { p.map { "\(Int($0.width))" }.joined(separator: "+") + " \(SpaceJoin.halves(p))" }
+
+    /// Gives both the same width if macOS did not. A window may miss its new size, so that the two overlap or leave a gap; that must not stay.
+    /// Each way is tried only if the one before did not do it. If none does, the line goes back to where macOS had put it.
+    private func share(_ space: Int, _ first: [SpaceTile], _ a: PairWindow, _ b: PairWindow) async {
+        func pair() -> [SpaceTile] { SpaceJoin.pair(a.id, b.id, in: space, spaces.tiles()) ?? [] }
+        func frames() -> [CGRect] { pair().compactMap { WindowMover.bounds($0.window) } }
+        func isRight() -> Bool { SpaceJoin.follow(pair(), frames()) }
+        func note(_ s: String) {
+            stage(s)
+            stages += "(\(pair().map { "\(Int($0.width))" }.joined(separator: "+")) \(SpaceJoin.halves(pair())), windows \(frames().map { "\(Int($0.minX)):\(Int($0.width))" }.joined(separator: " ")))"
+        }
+        func line(_ x: Double) -> Bool { SpaceOperations.share(space, at: x, max(1, first[0].height / 2)) }
+        func isGood() -> Bool { SpaceJoin.halves(pair()) != .uneven && isRight() }
+        guard SpaceJoin.halves(first) == .uneven else {
+            note(await maker.wait(1.5, isRight) ? "fits" : "SIZE")
+            return
+        }
+        note("uneven")
+        let middle = first[0].x + SpaceJoin.half(first), old = first[0].x + first[0].width
+        if line(middle), await maker.wait(1.2, isGood) { note("fits"); return }
+        note("line")
+        // Every move of the line tells the apps their sizes again.
+        if line(middle + 40) {
+            await maker.pause(0.2)
+            if line(middle), await maker.wait(1, isGood) { note("fits"); return }
+        }
+        note("nudged")
+        if SpaceJoin.halves(pair()) != .uneven {
+            for t in pair() {
+                guard let now = WindowMover.bounds(t.window), !SpaceJoin.follow([t], [now]), let w = [a, b].first(where: { $0.id == t.window }) else { continue }
+                await maker.ax {
+                    guard let e = FullScreenMaker.windows(w.pid, fullScreen: true).first(where: { FullScreenMaker.number($0) == w.id }) else { return }
+                    var p = CGPoint(x: t.x, y: now.minY), size = CGSize(width: t.width, height: now.height)
+                    if let v = AXValueCreate(.cgPoint, &p) { AXUIElementSetAttributeValue(e, kAXPositionAttribute as CFString, v) }
+                    if let v = AXValueCreate(.cgSize, &size) { AXUIElementSetAttributeValue(e, kAXSizeAttribute as CFString, v) }
+                }
+            }
+            if await maker.wait(0.8, isGood) { note("fits"); return }
+            note("set")
+        }
+        _ = line(old)
+        note(await maker.wait(1.2, isRight) ? "lineback" : "SIZE")
+    }
 }

@@ -1,3 +1,4 @@
+import CoreGraphics
 import Testing
 @testable import SwoopbarCore
 
@@ -42,6 +43,15 @@ import Testing
         #expect(SpaceJoin.halves([tile(1, 0, 668), tile(2, 680, 1000, least: 990)]) == .forced)
         #expect(SpaceJoin.halves([tile(1, 0, 1300, least: 1000), tile(2, 1312, 368)]) == .uneven, "it could be narrower")
         #expect(SpaceJoin.halves([tile(1, 0, 2469, least: 740), tile(2, 2481, 527)]) == .uneven && SpaceJoin.halves([]) == .uneven)
+    }
+    @Test func bothWindowsFollowTheirTiles() {
+        func frame(_ x: Double, _ width: Double) -> CGRect { CGRect(x: x, y: 30, width: width, height: 1662) }
+        let p = [tile(2, 0, 1498), tile(1, 1510, 1498)]
+        #expect(SpaceJoin.follow(p, [frame(0, 1498), frame(1510, 1498)]) && SpaceJoin.follow(p, [frame(0, 1490), frame(1515, 1488)]))
+        // 29 December 2026: the tiles were even, one window was not. It covered the other, or left a gap.
+        #expect(!SpaceJoin.follow(p, [frame(0, 2469), frame(1510, 1498)]) && !SpaceJoin.follow(p, [frame(0, 940), frame(1510, 1498)]))
+        #expect(!SpaceJoin.follow(p, [frame(0, 1498)]) && !SpaceJoin.follow([], []) && !SpaceJoin.follow(p, [frame(0, 1498), frame(2068, 940)]))
+        #expect(SpaceJoin.follow([tile(2, -1680, 837), tile(1, -831, 831)], [frame(-1680, 837), frame(-831, 831)]))
     }
     @Test func onlyAnEmptySpaceOutOfViewMayGo() {
         let full = Space(id: 9, kind: .fullScreen, pids: []), desk = Space(id: 4, kind: .desktop, pids: []), pair = Space(id: 10, kind: .fullScreen, pids: [5], windows: [.init(id: 1, pid: 5)])
