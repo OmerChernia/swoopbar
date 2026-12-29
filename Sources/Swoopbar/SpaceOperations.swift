@@ -69,18 +69,19 @@ enum SpaceOperations {
         _ = o.perform(perform)
         return true
     }
-    nonisolated(unsafe) private static let sharer = Kind("SLSBridgedTileSpaceMoveSpacersForSizeOperation", "initWithTileSpaceID:size:", "@40@0:8Q16{CGSize=dd}24")
-    private static func sharing(_ tile: Int, _ size: CGSize) -> NSObject? {
-        guard tile > 0, size.width >= 100, size.height >= 100 else { return nil }
+    nonisolated(unsafe) private static let sharer = Kind("SLSBridgedSpaceClientDrivenMoveSpacersToPointOperation", "initWithDrivingSpaceID:verticalIndex:horizontalIndex:point:options:", "@64@0:8Q16Q24Q32{CGPoint=dd}40Q56")
+    private static func sharing(_ space: Int, _ x: CGFloat, _ y: CGFloat) -> NSObject? {
+        guard space > 0, x.isFinite, y != 0 else { return nil }        // both 0 means no point
         return sharer?.object { f, o, s in
-            typealias Make = @convention(c) (Unmanaged<AnyObject>, Selector, UInt64, CGSize) -> Unmanaged<AnyObject>?
-            return unsafeBitCast(f, to: Make.self)(o, s, UInt64(tile), size)
+            typealias Make = @convention(c) (Unmanaged<AnyObject>, Selector, UInt64, UInt64, UInt64, CGPoint, UInt64) -> Unmanaged<AnyObject>?
+            return unsafeBitCast(f, to: Make.self)(o, s, UInt64(space), 1, 0, CGPoint(x: x, y: y), 0)
         }
     }
-    /// Asks for one of two tiles to get this size, like the line between them does when it is dragged. The other one gets the rest.
-    /// macOS itself keeps to the least width of each app.
-    @MainActor static func share(_ tile: Int, _ size: CGSize) -> Bool {
-        guard let o = sharing(tile, size) else { return false }
+    /// Asks for the line between the two tiles of a full-screen Space to go to this place, given like the places of the tiles. macOS keeps to
+    /// the least width of each app. The request can name a tile whose app moves the line. Then macOS tells only the other app its new size,
+    /// and the first window keeps the old one, as a test showed. So this names the Space, and both apps are told.
+    @MainActor static func share(_ space: Int, at x: CGFloat, _ y: CGFloat) -> Bool {
+        guard let o = sharing(space, x, y) else { return false }
         _ = o.perform(perform)
         return true
     }
@@ -88,8 +89,9 @@ enum SpaceOperations {
     /// Makes each kind and reads it back, without asking for anything.
     static var isReadBack: Bool {
         (0..<50).allSatisfy { n in
-            guard let a = moving(4000 + n, "no display", 3), let b = joining(5000 + n, 6000 + n, 1), let c = removing(7000 + n), let d = sharing(8000 + n, CGSize(width: 1500 + n, height: 900)) else { return false }
-            return c.value(forKey: "spaceID") as? Int == 7000 + n && d.value(forKey: "tileSpaceID") as? Int == 8000 + n && (d.value(forKey: "size") as? NSValue)?.sizeValue == CGSize(width: 1500 + n, height: 900) && a.value(forKey: "spaceID") as? Int == 4000 + n && a.value(forKey: "displayIdentifier") as? String == "no display" && a.value(forKey: "index") as? Int == 3
+            guard let a = moving(4000 + n, "no display", 3), let b = joining(5000 + n, 6000 + n, 1), let c = removing(7000 + n), let d = sharing(8000 + n, CGFloat(n - 1500), 900) else { return false }
+            return c.value(forKey: "spaceID") as? Int == 7000 + n && d.value(forKey: "drivingSpaceID") as? Int == 8000 + n && d.value(forKey: "verticalIndex") as? Int == 1
+                && d.value(forKey: "horizontalIndex") as? Int == 0 && d.value(forKey: "options") as? Int == 0 && (d.value(forKey: "point") as? NSValue)?.pointValue == CGPoint(x: n - 1500, y: 900) && a.value(forKey: "spaceID") as? Int == 4000 + n && a.value(forKey: "displayIdentifier") as? String == "no display" && a.value(forKey: "index") as? Int == 3
                 && b.value(forKey: "tileID") as? Int == 5000 + n && b.value(forKey: "parentID") as? Int == 6000 + n && b.value(forKey: "index") as? Int == 1
         }
     }
@@ -201,7 +203,7 @@ enum SpaceOperations {
         stages += " halves(\(Self.text(p)))"
         if SpaceJoin.halves(p) == .uneven {
             // Two unequal halves are still a pair that works, and the line between them can be dragged. So this is only tried.
-            let half = SpaceJoin.half(p), asked = SpaceOperations.share(p[0].id, CGSize(width: half, height: p[0].height))
+            let asked = SpaceOperations.share(space, at: p[0].x + SpaceJoin.half(p), max(1, p[0].height / 2))
             _ = await maker.wait(0.6) { pair().map { SpaceJoin.halves($0) != .uneven } ?? false }
             stage("shared"); stages += "(\(asked ? "" : "not asked, ")\(pair().map(Self.text) ?? "-"))"
         }
